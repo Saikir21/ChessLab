@@ -12,8 +12,10 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.v1.router import api_router
+from app.api.v1.archive import archive_router
 from app.config import AppSettings, settings as default_settings
 from app.domains.engine.manager import StockfishManager
+from app.domains.archive.store import GameArchive
 from app.domains.game.manager import GameSessionManager
 
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -27,7 +29,11 @@ def create_app(custom_settings: AppSettings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine_mgr = StockfishManager(cfg)
         await engine_mgr.initialize()
-        game_mgr = GameSessionManager(data_dir=cfg.data_dir, engine_manager=engine_mgr)
+        archive = GameArchive(cfg.data_dir)
+        app.state.archive = archive
+        game_mgr = GameSessionManager(
+            data_dir=cfg.data_dir, engine_manager=engine_mgr, archive=archive
+        )
 
         app.state.settings = cfg
         app.state.engine_manager = engine_mgr
@@ -55,6 +61,7 @@ def create_app(custom_settings: AppSettings | None = None) -> FastAPI:
     )
 
     app.include_router(api_router)
+    app.include_router(archive_router)
 
     # Раздача собранного SPA-фронтенда в режиме запуска одной командой (./start.sh)
     if FRONTEND_DIST.is_dir() and (FRONTEND_DIST / "index.html").is_file():

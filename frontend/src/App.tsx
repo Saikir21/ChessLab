@@ -3,6 +3,8 @@ import { Sidebar } from './components/layout/Sidebar';
 import { HomeSection } from './features/home/HomeSection';
 import { InDevelopmentSection } from './features/placeholder/InDevelopmentSection';
 import { PlayWorkspace } from './features/play/PlayWorkspace';
+import { ArchiveSection } from './features/archive/ArchiveSection';
+import { StatsSection } from './features/archive/StatsSection';
 import { SettingsSection } from './features/settings/SettingsSection';
 import { useGameStore } from './stores/gameStore';
 import type { NavSectionId } from './types/chess';
@@ -15,8 +17,8 @@ const PAGE_TITLES: Record<NavSectionId, string> = {
   openings: 'ChessLab — Дебюты (в разработке)',
   analysis: 'ChessLab — Анализ (в разработке)',
   coach: 'ChessLab — ИИ-тренер (в разработке)',
-  stats: 'ChessLab — Статистика (в разработке)',
-  archive: 'ChessLab — Архив партий (в разработке)',
+  stats: 'ChessLab — Статистика',
+  archive: 'ChessLab — Архив партий',
   settings: 'ChessLab — Настройки',
 };
 
@@ -29,6 +31,18 @@ export function App() {
   useEffect(() => {
     void initializeApp();
   }, [initializeApp]);
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void useGameStore.getState().syncWithServer();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
+  }, []);
 
   useEffect(() => {
     document.title = PAGE_TITLES[activeSection];
@@ -51,6 +65,10 @@ export function App() {
           <PlayWorkspace onOpenSettings={() => setActiveSection('settings')} />
         ) : activeSection === 'home' ? (
           <HomeSection onNavigate={setActiveSection} />
+        ) : activeSection === 'archive' ? (
+          <ArchiveSection onOpenPlay={() => setActiveSection('play')} />
+        ) : activeSection === 'stats' ? (
+          <StatsSection />
         ) : activeSection === 'settings' ? (
           <SettingsSection />
         ) : (

@@ -208,3 +208,13 @@ async def rematch_game(game_id: str, request: Request) -> GameStateSchema:
         return _game_mgr(request).rematch(game_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@api_router.post("/games/{game_id}/claim-draw", response_model=GameStateSchema)
+async def claim_draw(game_id: str, request: Request) -> GameStateSchema:
+    try:
+        return _game_mgr(request).claim_draw(game_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

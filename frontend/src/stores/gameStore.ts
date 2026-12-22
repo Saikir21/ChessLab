@@ -85,6 +85,9 @@ interface GameStoreState {
   toggleEvalPanel: () => void;
   evaluateViewedPosition: () => Promise<void>;
   clearError: () => void;
+  claimDraw: () => Promise<void>;
+  syncWithServer: () => Promise<void>;
+  openGame: (game: GameState) => void;
 }
 
 let activeEngineAbort: AbortController | null = null;
@@ -585,5 +588,61 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     clearError: () => set({ errorBanner: null }),
+
+    claimDraw: async () => {
+      const { game } = get();
+      if (!game || game.status !== 'active') return;
+      cancelInFlightEngine();
+      set({ isEngineThinking: false, pendingPromotion: null, errorBanner: null });
+      try {
+        const updated = await apiClient.claimDraw(game.game_id);
+        set({ game: updated, viewedPly: updated.ply_count });
+        playChessSound('gameEnd', useSettingsStore.getState().soundEnabled);
+      } catch (err) {
+        set({ errorBanner: err instanceof Error ? err.message : 'Не удалось заявить ничью.' });
+        void get().syncWithServer();
+      }
+    },
+
+    openGame: (g) => {
+      cancelInFlightEngine();
+      set({
+        game: g,
+        viewedPly: g.ply_count,
+        orientation: g.player_color,
+        isSetupOpen: false,
+        setupMode: g.mode,
+        setupDifficulty: g.difficulty,
+        isEngineThinking: false,
+        pendingPromotion: null,
+        errorBanner: null,
+      });
+      if (g.awaiting_engine && get().engineStatus?.available) void triggerEngineIfNeeded(g);
+    },
+
+    // Повторно синхронизируется с сервером при возврате на вкладку/в раздел «Играть»,
+    // чтобы партия не терялась и ход компьютера не «зависал».
+    syncWithServer: async () => {
+      const { isInitializing, isSubmittingMove, isEngineThinking } = get();
+      if (isInitializing || isSubmittingMove) return;
+      try {
+        const server = await apiClient.getCurrentGame();
+        const local = get().game;
+        if (!server) return;
+        if (!local) {
+          get().openGame(server);
+          return;
+        }
+        if (server.game_id === local.game_id && server.version > local.version && !isEngineThinking) {
+          set({ game: server, viewedPly: server.ply_count });
+        }
+        const cur = get().game;
+        if (cur && cur.awaiting_engine && cur.status === 'active' && !get().isEngineThinking) {
+          void triggerEngineIfNeeded(cur);
+        }
+      } catch {
+        // временная ошибка сети — игнорируем
+      }
+    },
   };
 });

@@ -1,4 +1,7 @@
 import type {
+  ArchiveDetail,
+  ArchiveItem,
+  StatsResponse,
   DifficultyId,
   DifficultyPreset,
   EngineStatus,
@@ -135,4 +138,22 @@ export const apiClient = {
     requestJson<GameState>(`/api/v1/games/${gameId}/rematch`, {
       method: 'POST',
     }),
+
+  claimDraw: (gameId: string) =>
+    requestJson<GameState>(`/api/v1/games/${gameId}/claim-draw`, { method: 'POST' }),
+
+  listArchive: () => requestJson<ArchiveItem[]>('/api/v1/archive'),
+  getArchiveGame: (id: string) => requestJson<ArchiveDetail>(`/api/v1/archive/${id}`),
+  deleteArchiveGame: (id: string) =>
+    requestJson<{ ok: boolean }>(`/api/v1/archive/${id}`, { method: 'DELETE' }),
+  resumeArchiveGame: (id: string) =>
+    requestJson<GameState>(`/api/v1/archive/${id}/resume`, { method: 'POST' }),
+  importPgn: (pgn: string) =>
+    requestJson<{ imported: number; skipped: number }>('/api/v1/archive/import-pgn', {
+      method: 'POST',
+      body: JSON.stringify({ pgn }),
+    }),
+  createBackup: () =>
+    requestJson<{ path: string; size_bytes: number }>('/api/v1/backup', { method: 'POST' }),
+  getStats: () => requestJson<StatsResponse>('/api/v1/stats'),
 };

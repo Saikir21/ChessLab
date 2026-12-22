@@ -91,6 +91,7 @@ class GameStateSchema(BaseModel):
     awaiting_engine: bool = False
     can_undo: bool = False
     draw_warning_ru: str | None = None
+    can_claim_draw: bool = False
 
 
 class CreateGameRequest(BaseModel):

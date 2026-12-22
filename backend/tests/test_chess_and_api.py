@@ -105,9 +105,9 @@ class TestChessRulesService:
         assert res_insuff.reason_code == "insufficient_material"
 
         fifty = chess.Board("8/8/4k3/8/8/3RK3/8/8 w - - 100 70")
-        res_fifty, _ = detect_game_termination(fifty)
-        assert res_fifty is not None
-        assert res_fifty.reason_code == "fifty_moves"
+        res_fifty, warn = detect_game_termination(fifty)
+        assert res_fifty is None  # не автоматически — ничью нужно заявить
+        assert fifty.can_claim_fifty_moves() and warn
 
         seventyfive = chess.Board("8/8/4k3/8/8/3RK3/8/8 w - - 150 95")
         res_75, _ = detect_game_termination(seventyfive)
@@ -119,10 +119,9 @@ class TestChessRulesService:
         cycle = ["g1f3", "g8f6", "f3g1", "f6g8"]
         for u in cycle * 2:
             board.push_uci(u)
-        res, _ = detect_game_termination(board)
-        assert res is not None
-        assert res.reason_code == "threefold_repetition"
-        assert res.result_pgn == "1/2-1/2"
+        res, warn = detect_game_termination(board)
+        assert res is None
+        assert board.can_claim_threefold_repetition() and warn
 
     def test_fen_validation_and_win_percent(self) -> None:
         ok, norm, err = validate_fen_string(chess.STARTING_FEN)
@@ -225,3 +224,41 @@ async def test_api_full_gameplay_and_stockfish_integration(tmp_path: Path) -> No
             # При отклонении неверного пути текущий движок остаётся работоспособным
             st = await client.get("/api/v1/engine/status")
             assert st.json()["available"] is True
+
+
+@pytest.mark.asyncio
+async def test_archive_claim_draw_import_stats_backup(tmp_path: Path) -> None:
+    cfg = AppSettings(data_dir=tmp_path)
+    app = create_app(cfg)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8000") as c:
+            g = (await c.post("/api/v1/games", json={"mode": "free_play"})).json()
+            gid = g["game_id"]
+            assert (await c.post(f"/api/v1/games/{gid}/claim-draw")).status_code == 400
+            for u in ["g1f3", "g8f6", "f3g1", "f6g8"] * 2:
+                g = (await c.post(f"/api/v1/games/{gid}/moves", json={"from_square": u[:2], "to_square": u[2:4]})).json()
+            assert g["status"] == "active" and g["can_claim_draw"] is True
+            g = (await c.post(f"/api/v1/games/{gid}/claim-draw")).json()
+            assert g["status"] == "finished" and g["result"]["result_pgn"] == "1/2-1/2"
+
+            lst = (await c.get("/api/v1/archive")).json()
+            assert len(lst) == 1 and lst[0]["ply_count"] == 8
+            detail = (await c.get(f"/api/v1/archive/{gid}")).json()
+            assert len(detail["moves"]) == 8
+            pgn = (await c.get(f"/api/v1/archive/{gid}/pgn")).text
+            imp = (await c.post("/api/v1/archive/import-pgn", json={"pgn": pgn + "\n\n[Result \"1-0\"]\n\n1. e4 e5 1-0\n"})).json()
+            assert imp["imported"] == 2
+            assert len((await c.get("/api/v1/archive")).json()) == 3
+            st = (await c.get("/api/v1/stats")).json()
+            assert st["total_games"] == 0  # free_play и импорт не учитываются
+            bk = (await c.post("/api/v1/backup")).json()
+            assert Path(bk["path"]).exists()
+
+    # Восстановление после перезапуска
+    app2 = create_app(AppSettings(data_dir=tmp_path))
+    async with app2.router.lifespan_context(app2):
+        transport = httpx.ASGITransport(app=app2)
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8000") as c:
+            cur = (await c.get("/api/v1/games/current")).json()
+            assert cur["game_id"] == gid and cur["ply_count"] == 8
