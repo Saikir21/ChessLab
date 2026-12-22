@@ -1,23 +1,27 @@
 import { useEffect, useState } from 'react';
 import { Sidebar } from './components/layout/Sidebar';
+import { ArchiveSection } from './features/archive/ArchiveSection';
+import { BattleHistorySection } from './features/history/BattleHistorySection';
 import { HomeSection } from './features/home/HomeSection';
 import { InDevelopmentSection } from './features/placeholder/InDevelopmentSection';
 import { PlayWorkspace } from './features/play/PlayWorkspace';
 import { SettingsSection } from './features/settings/SettingsSection';
+import { StatsSection } from './features/stats/StatsSection';
 import { useGameStore } from './stores/gameStore';
 import type { NavSectionId } from './types/chess';
 
 const PAGE_TITLES: Record<NavSectionId, string> = {
   home: 'ChessLab — Главная',
-  play: 'ChessLab — Играть против Stockfish',
+  play: 'ChessLab — Играть',
+  history: 'ChessLab — История боёв',
   puzzles: 'ChessLab — Задачи (в разработке)',
   lessons: 'ChessLab — Обучение (в разработке)',
   openings: 'ChessLab — Дебюты (в разработке)',
   analysis: 'ChessLab — Анализ (в разработке)',
   coach: 'ChessLab — ИИ-тренер (в разработке)',
-  stats: 'ChessLab — Статистика (в разработке)',
-  archive: 'ChessLab — Архив партий (в разработке)',
-  settings: 'ChessLab — Настройки',
+  stats: 'ChessLab — Статистика',
+  archive: 'ChessLab — Архив партий',
+  settings: 'ChessLab — Настройки и резервные копии',
 };
 
 export function App() {
@@ -51,6 +55,12 @@ export function App() {
           <PlayWorkspace onOpenSettings={() => setActiveSection('settings')} />
         ) : activeSection === 'home' ? (
           <HomeSection onNavigate={setActiveSection} />
+        ) : activeSection === 'history' ? (
+          <BattleHistorySection onNavigate={setActiveSection} />
+        ) : activeSection === 'archive' ? (
+          <ArchiveSection onOpenOnBoard={() => setActiveSection('play')} />
+        ) : activeSection === 'stats' ? (
+          <StatsSection />
         ) : activeSection === 'settings' ? (
           <SettingsSection />
         ) : (

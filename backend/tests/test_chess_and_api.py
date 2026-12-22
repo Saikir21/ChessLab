@@ -144,7 +144,9 @@ async def test_api_full_gameplay_and_stockfish_integration(tmp_path: Path) -> No
 
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8000") as client:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://127.0.0.1:8000"
+        ) as client:
             health = await client.get("/api/v1/system/health")
             assert health.status_code == 200
             assert health.json()["engine"]["available"] is True
@@ -152,7 +154,11 @@ async def test_api_full_gameplay_and_stockfish_integration(tmp_path: Path) -> No
             # 1. Создаём партию против Stockfish на учебном уровне за белых
             create_resp = await client.post(
                 "/api/v1/games",
-                json={"mode": "vs_computer", "color": "white", "difficulty": "beginner"},
+                json={
+                    "mode": "vs_computer",
+                    "color": "white",
+                    "difficulty": "beginner",
+                },
             )
             assert create_resp.status_code == 200
             game = create_resp.json()

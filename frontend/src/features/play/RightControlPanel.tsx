@@ -1,16 +1,21 @@
 import {
   AlertTriangle,
+  Award,
   Check,
   ChevronFirst,
   ChevronLast,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Copy,
   Cpu,
   Eraser,
   FileInput,
   Flag,
   Gauge,
+  GraduationCap,
+  History,
+  Lightbulb,
   Play,
   Plus,
   RefreshCw,
@@ -20,9 +25,10 @@ import {
   Users,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useGameStore } from '../../stores/gameStore';
+import { TIME_CONTROL_PRESETS, useGameStore } from '../../stores/gameStore';
+import { apiClient } from '../../api/client';
 import { useSettingsStore } from '../../stores/settingsStore';
-import type { MoveRecord, PlayerColorChoice } from '../../types/chess';
+import type { ArchiveGameSummary, MoveRecord, PlayMode, PlayerColorChoice } from '../../types/chess';
 import { formatMoveNotation } from '../../utils/chessHelpers';
 
 interface MovePairRow {
@@ -54,24 +60,32 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
   const isSetupOpen = useGameStore((s) => s.isSetupOpen);
   const setupMode = useGameStore((s) => s.setupMode);
   const setupColor = useGameStore((s) => s.setupColor);
-  const setupDifficulty = useGameStore((s) => s.setupDifficulty);
+  const setupBotId = useGameStore((s) => s.setupBotId);
+  const setupPlayMode = useGameStore((s) => s.setupPlayMode);
+  const setupTimeControlId = useGameStore((s) => s.setupTimeControlId);
   const setupFen = useGameStore((s) => s.setupFen);
-  const presets = useGameStore((s) => s.presets);
+  const bots = useGameStore((s) => s.bots);
   const engineStatus = useGameStore((s) => s.engineStatus);
   const isEngineThinking = useGameStore((s) => s.isEngineThinking);
   const userShapesCount = useGameStore((s) => s.userShapesCount);
+  const hintStage = useGameStore((s) => s.hintStage);
+  const isLoadingHint = useGameStore((s) => s.isLoadingHint);
   const showEvalPanel = useGameStore((s) => s.showEvalPanel);
   const evaluation = useGameStore((s) => s.evaluation);
   const isEvaluating = useGameStore((s) => s.isEvaluating);
 
   const setSetupMode = useGameStore((s) => s.setSetupMode);
   const setSetupColor = useGameStore((s) => s.setSetupColor);
-  const setSetupDifficulty = useGameStore((s) => s.setSetupDifficulty);
+  const setSetupBotId = useGameStore((s) => s.setSetupBotId);
+  const setSetupPlayMode = useGameStore((s) => s.setSetupPlayMode);
+  const setSetupTimeControlId = useGameStore((s) => s.setSetupTimeControlId);
   const setSetupFen = useGameStore((s) => s.setSetupFen);
   const openNewGameSetup = useGameStore((s) => s.openNewGameSetup);
   const closeNewGameSetup = useGameStore((s) => s.closeNewGameSetup);
   const startNewGame = useGameStore((s) => s.startNewGame);
+  const openArchiveGame = useGameStore((s) => s.openArchiveGame);
   const importFenPosition = useGameStore((s) => s.importFenPosition);
+  const requestStepHint = useGameStore((s) => s.requestStepHint);
   const undoLastMove = useGameStore((s) => s.undoLastMove);
   const resignCurrentGame = useGameStore((s) => s.resignCurrentGame);
   const rematchCurrentGame = useGameStore((s) => s.rematchCurrentGame);
@@ -87,17 +101,36 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
   const notationFormat = useSettingsStore((s) => s.notationFormat);
   const confirmResignSetting = useSettingsStore((s) => s.confirmResign);
 
-  const [awaitingResignConfirm, setAwaitingResignConfirm] = useState(false);
+  const [resignConfirmGameKey, setResignConfirmGameKey] = useState<string | null>(null);
+  const currentGameKey = game ? `${game.game_id}:${game.status}` : null;
+  const awaitingResignConfirm = currentGameKey !== null && resignConfirmGameKey === currentGameKey;
+  const setAwaitingResignConfirm = (next: boolean) => {
+    setResignConfirmGameKey(next ? currentGameKey : null);
+  };
   const [fenToolsOpen, setFenToolsOpen] = useState(false);
   const [fenInput, setFenInput] = useState('');
   const [copiedKey, setCopiedKey] = useState<'fen' | 'pgn' | null>(null);
   const [showCustomStartFen, setShowCustomStartFen] = useState(false);
+  const [activeRightTab, setActiveRightTab] = useState<'moves' | 'battles'>('moves');
+  const [recentBattles, setRecentBattles] = useState<ArchiveGameSummary[]>([]);
 
   const movesEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    setAwaitingResignConfirm(false);
-  }, [game?.game_id, game?.status]);
+    if (isSetupOpen || activeRightTab !== 'battles') return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await apiClient.listArchiveGames({ limit: 25 });
+        if (!cancelled) setRecentBattles(res.items);
+      } catch {
+        // ignore
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isSetupOpen, activeRightTab, game?.game_id, game?.status]);
 
   useEffect(() => {
     if (!isSetupOpen) {
@@ -105,7 +138,6 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
     }
   }, [game?.ply_count, isSetupOpen]);
 
-  // Клавиатурная навигация по ходам (влево / вправо / Home / End)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isSetupOpen || !game) return;
@@ -132,9 +164,9 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
 
   const movePairs = useMemo(() => groupMovesIntoPairs(game?.moves ?? []), [game?.moves]);
 
-  const selectedPreset = useMemo(
-    () => presets.find((p) => p.id === setupDifficulty) ?? presets[0],
-    [presets, setupDifficulty],
+  const selectedBot = useMemo(
+    () => bots.find((b) => b.id === setupBotId) ?? bots[0] ?? null,
+    [bots, setupBotId],
   );
 
   const viewedFen = useMemo(() => {
@@ -173,7 +205,7 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
   };
 
   // =========================================================================
-  // РЕЖИМ 1: Панель настройки новой партии
+  // РЕЖИМ 1: Панель настройки новой партии (Этап 3)
   // =========================================================================
   if (isSetupOpen || !game) {
     const colorOptions: Array<{ id: PlayerColorChoice; label: string }> = [
@@ -182,14 +214,30 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
       { id: 'black', label: 'Чёрные' },
     ];
 
+    const playModes: Array<{ id: PlayMode; title: string; subtitle: string; icon: typeof GraduationCap }> =
+      [
+        {
+          id: 'training',
+          title: 'Тренировочный',
+          subtitle: 'Подсказки, возврат хода, контроль зевков',
+          icon: GraduationCap,
+        },
+        {
+          id: 'rated',
+          title: 'Рейтинговый',
+          subtitle: 'Без подсказок и отмен · влияет на Elo',
+          icon: Award,
+        },
+      ];
+
     return (
       <section
         className="flex h-full w-full flex-col justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4"
         aria-label="Настройка новой партии"
         data-testid="game-setup-panel"
       >
-        <div className="space-y-4 overflow-y-auto overflow-x-hidden pr-0.5">
-          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
+        <div className="space-y-3.5 overflow-y-auto overflow-x-hidden pr-0.5">
+          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2.5">
             <h2 className="text-base font-bold text-[var(--text-primary)]">Новая партия</h2>
             {game && (
               <button
@@ -202,44 +250,38 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
             )}
           </div>
 
-          {/* Выбор режима */}
-          <div>
-            <div className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-              Режим игры
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setSetupMode('vs_computer')}
-                className={`flex items-center justify-center gap-2 rounded-md border px-3 py-2.5 text-xs font-semibold transition ${
-                  setupMode === 'vs_computer'
-                    ? 'border-[#82bc3f] bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-app)]/50 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
-                }`}
-                data-testid="mode-vs-computer"
-              >
-                <Cpu className="h-4 w-4 text-[#89c446]" />
-                Против Stockfish
-              </button>
-              <button
-                type="button"
-                onClick={() => setSetupMode('free_play')}
-                className={`flex items-center justify-center gap-2 rounded-md border px-3 py-2.5 text-xs font-semibold transition ${
-                  setupMode === 'free_play'
-                    ? 'border-[#82bc3f] bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-app)]/50 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
-                }`}
-                data-testid="mode-free-play"
-              >
-                <Users className="h-4 w-4 text-[#89c446]" />
-                За обе стороны
-              </button>
-            </div>
+          {/* Выбор типа соперника */}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setSetupMode('vs_computer')}
+              className={`flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-xs font-semibold transition ${
+                setupMode === 'vs_computer'
+                  ? 'border-[#82bc3f] bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-app)]/50 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
+              }`}
+              data-testid="mode-vs-computer"
+            >
+              <Cpu className="h-4 w-4 text-[#89c446]" />
+              Против бота
+            </button>
+            <button
+              type="button"
+              onClick={() => setSetupMode('free_play')}
+              className={`flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-xs font-semibold transition ${
+                setupMode === 'free_play'
+                  ? 'border-[#82bc3f] bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-app)]/50 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
+              }`}
+              data-testid="mode-free-play"
+            >
+              <Users className="h-4 w-4 text-[#89c446]" />
+              За обе стороны
+            </button>
           </div>
 
-          {/* Предупреждение, если Stockfish отсутствует */}
           {setupMode === 'vs_computer' && engineStatus && !engineStatus.available && (
-            <div className="rounded-md border border-[var(--danger)]/50 bg-[var(--danger-soft)] p-3 text-xs text-[#f2b8b5]">
+            <div className="rounded-md border border-[var(--danger)]/50 bg-[var(--danger-soft)] p-2.5 text-xs text-[#f2b8b5]">
               <div className="flex items-center gap-1.5 font-semibold text-white">
                 <AlertTriangle className="h-4 w-4 text-[var(--danger)]" />
                 Stockfish не обнаружен
@@ -257,9 +299,122 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
             </div>
           )}
 
+          {/* Линейка русскоязычных ботов с характером */}
+          {setupMode === 'vs_computer' && bots.length > 0 && (
+            <div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Соперник (бот)
+                </span>
+                {selectedBot && (
+                  <span className="text-xs font-semibold text-[#95cf51]">
+                    {selectedBot.name_ru} · {selectedBot.style_ru}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5">
+                {bots.map((bot) => (
+                  <button
+                    key={bot.id}
+                    type="button"
+                    onClick={() => setSetupBotId(bot.id)}
+                    className={`flex flex-col items-start rounded-md border px-2.5 py-1.5 text-left transition ${
+                      setupBotId === bot.id
+                        ? 'border-[#82bc3f] bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-app)]/50 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
+                    }`}
+                    data-testid={`bot-${bot.id}`}
+                  >
+                    <div className="flex w-full items-center justify-between text-xs font-bold">
+                      <span>{bot.name_ru}</span>
+                      <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                        Ур.{bot.level}
+                      </span>
+                    </div>
+                    <span className="truncate text-[10px] text-[var(--text-secondary)]">
+                      {bot.style_ru}
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              {selectedBot && (
+                <div className="mt-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-app)]/60 p-2 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                  <span className="font-semibold text-[var(--text-primary)]">
+                    {selectedBot.strength_ru} ({selectedBot.style_ru.toLowerCase()}):{' '}
+                  </span>
+                  {selectedBot.description_ru}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Режим партии: Тренировочный / Рейтинговый */}
+          {setupMode === 'vs_computer' && (
+            <div>
+              <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                Режим партии
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {playModes.map((pm) => {
+                  const Icon = pm.icon;
+                  const active = setupPlayMode === pm.id;
+                  return (
+                    <button
+                      key={pm.id}
+                      type="button"
+                      onClick={() => setSetupPlayMode(pm.id)}
+                      className={`flex flex-col items-start rounded-md border p-2 text-left transition ${
+                        active
+                          ? 'border-[#82bc3f] bg-[var(--bg-elevated)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-app)]/50 hover:bg-[var(--bg-elevated)]'
+                      }`}
+                      data-testid={`play-mode-${pm.id}`}
+                    >
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--text-primary)]">
+                        <Icon className="h-3.5 w-3.5 text-[#89c446]" />
+                        {pm.title}
+                      </div>
+                      <span className="mt-0.5 text-[10px] leading-snug text-[var(--text-secondary)]">
+                        {pm.subtitle}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Контроль времени */}
+          <div>
+            <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              <Clock className="h-3.5 w-3.5 text-[#89c446]" />
+              Контроль времени
+            </div>
+            <div className="grid grid-cols-5 gap-1">
+              {TIME_CONTROL_PRESETS.map((tc) => (
+                <button
+                  key={tc.id}
+                  type="button"
+                  onClick={() => setSetupTimeControlId(tc.id)}
+                  className={`flex flex-col items-center rounded-md border px-1.5 py-1.5 text-center transition ${
+                    setupTimeControlId === tc.id
+                      ? 'border-[#82bc3f] bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-app)]/50 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
+                  }`}
+                  data-testid={`tc-${tc.id}`}
+                >
+                  <span className="text-[11px] font-bold tabular-nums">{tc.label_ru}</span>
+                  <span className="text-[9px] text-[var(--text-muted)]">{tc.category_ru}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* Выбор цвета */}
           <div>
-            <div className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+            <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
               {setupMode === 'vs_computer' ? 'Ваш цвет' : 'Ориентация доски'}
             </div>
             <div className="grid grid-cols-3 gap-2">
@@ -268,7 +423,7 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
                   key={opt.id}
                   type="button"
                   onClick={() => setSetupColor(opt.id)}
-                  className={`flex flex-col items-center gap-1.5 rounded-md border py-2.5 text-xs font-medium transition ${
+                  className={`flex items-center justify-center gap-2 rounded-md border py-2 text-xs font-medium transition ${
                     setupColor === opt.id
                       ? 'border-[#82bc3f] bg-[var(--bg-elevated)] text-[var(--text-primary)]'
                       : 'border-[var(--border-subtle)] bg-[var(--bg-app)]/50 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
@@ -276,65 +431,20 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
                   data-testid={`color-${opt.id}`}
                 >
                   {opt.id === 'white' && (
-                    <img src="/pieces/cburnett/wK.svg" alt="Белые" className="h-7 w-7" />
+                    <img src="/pieces/cburnett/wK.svg" alt="Белые" className="h-5 w-5" />
                   )}
                   {opt.id === 'black' && (
-                    <img src="/pieces/cburnett/bK.svg" alt="Чёрные" className="h-7 w-7" />
+                    <img src="/pieces/cburnett/bK.svg" alt="Чёрные" className="h-5 w-5" />
                   )}
-                  {opt.id === 'random' && (
-                    <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--bg-hover)]">
-                      <Shuffle className="h-4 w-4 text-[#89c446]" />
-                    </div>
-                  )}
+                  {opt.id === 'random' && <Shuffle className="h-4 w-4 text-[#89c446]" />}
                   <span>{opt.label}</span>
                 </button>
               ))}
             </div>
           </div>
 
-          {/* Уровень силы Stockfish */}
-          {setupMode === 'vs_computer' && (
-            <div>
-              <div className="mb-1.5 flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                  Сила соперника
-                </span>
-                <span className="text-xs font-semibold text-[#95cf51]">
-                  {selectedPreset?.title_ru}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-3 gap-1.5">
-                {presets.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => setSetupDifficulty(preset.id)}
-                    className={`rounded-md border px-2.5 py-2 text-center text-xs font-semibold transition ${
-                      setupDifficulty === preset.id
-                        ? 'border-[#82bc3f] bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-app)]/50 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
-                    }`}
-                    data-testid={`difficulty-${preset.id}`}
-                  >
-                    {preset.title_ru}
-                  </button>
-                ))}
-              </div>
-
-              {selectedPreset && (
-                <div className="mt-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-app)]/60 p-2.5 text-xs leading-relaxed text-[var(--text-secondary)]">
-                  <span className="font-semibold text-[var(--text-primary)]">
-                    {selectedPreset.subtitle_ru}:{' '}
-                  </span>
-                  {selectedPreset.description_ru}
-                </div>
-              )}
-            </div>
-          )}
-
           {/* Опциональная стартовая позиция FEN */}
-          <div className="pt-1">
+          <div>
             <button
               type="button"
               onClick={() => setShowCustomStartFen((v) => !v)}
@@ -347,13 +457,13 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
             </button>
 
             {showCustomStartFen && (
-              <div className="mt-2">
+              <div className="mt-1.5">
                 <input
                   type="text"
                   value={setupFen}
                   onChange={(e) => setSetupFen(e.target.value)}
                   placeholder="Вставьте FEN или оставьте пустым для начальной расстановки"
-                  className="w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-app)] px-2.5 py-2 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[#82bc3f] focus:outline-none"
+                  className="w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-app)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[#82bc3f] focus:outline-none"
                   data-testid="setup-fen-input"
                 />
               </div>
@@ -361,13 +471,14 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
           </div>
         </div>
 
-        {/* Кнопка запуска партии */}
-        <div className="mt-4 border-t border-[var(--border-subtle)] pt-3">
+        <div className="mt-3 border-t border-[var(--border-subtle)] pt-3">
           <button
             type="button"
-            disabled={setupMode === 'vs_computer' && Boolean(engineStatus && !engineStatus.available)}
+            disabled={
+              setupMode === 'vs_computer' && Boolean(engineStatus && !engineStatus.available)
+            }
             onClick={() => void startNewGame()}
-            className="btn-chess-primary flex w-full items-center justify-center gap-2 rounded-md py-3 text-sm"
+            className="btn-chess-primary flex w-full items-center justify-center gap-2 rounded-md py-2.5 text-sm"
             data-testid="start-game-btn"
           >
             <Play className="h-4 w-4 fill-current" />
@@ -382,6 +493,12 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
   // РЕЖИМ 2: Активная или завершённая партия
   // =========================================================================
   const isViewingHistory = viewedPly < game.ply_count;
+  const isRatedGame = game.play_mode === 'rated' && game.mode === 'vs_computer';
+  const canRequestHint =
+    !isRatedGame &&
+    game.status === 'active' &&
+    !isEngineThinking &&
+    (game.mode === 'free_play' || game.turn === game.player_color);
 
   return (
     <section
@@ -390,44 +507,59 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
       data-testid="active-game-panel"
     >
       {/* Шапка информации о партии */}
-      <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3.5 py-2.5">
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3.5 py-2.5">
         <div className="min-w-0">
-          <div className="truncate text-sm font-bold text-[var(--text-primary)]">
-            {game.opponent_name_ru}
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-sm font-bold text-[var(--text-primary)]">
+              {game.opponent_name_ru}
+            </span>
+            <span
+              className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                isRatedGame
+                  ? 'bg-[#3b3119] text-[#f3cf7a]'
+                  : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+              }`}
+            >
+              {isRatedGame ? 'Рейтинг' : 'Тренировка'}
+            </span>
           </div>
-          <div className="text-[11px] text-[var(--text-secondary)]">
-            {game.mode === 'vs_computer'
-              ? `Вы играете за ${game.player_color === 'white' ? 'белых' : 'чёрных'}`
-              : 'Свободный разбор и игра на одной доске'}
+          <div className="truncate text-[11px] text-[var(--text-secondary)]">
+            {game.opening_name_ru
+              ? `${game.eco_code ? `${game.eco_code} · ` : ''}${game.opening_name_ru}`
+              : game.mode === 'vs_computer'
+                ? `Вы играете за ${game.player_color === 'white' ? 'белых' : 'чёрных'}`
+                : 'Свободный разбор и игра на одной доске'}
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={toggleEvalPanel}
-          disabled={!engineStatus?.available}
-          title="Показать или скрыть шкалу и линии оценки Stockfish"
-          className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition ${
-            showEvalPanel
-              ? 'border-[#82bc3f] bg-[var(--accent-green-soft)] text-[#a1db5e]'
-              : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-          } disabled:opacity-40`}
-          data-testid="toggle-eval-btn"
-        >
-          <Gauge className="h-3.5 w-3.5" />
-          Оценка
-        </button>
+        {!isRatedGame || game.status === 'finished' ? (
+          <button
+            type="button"
+            onClick={toggleEvalPanel}
+            disabled={!engineStatus?.available}
+            title="Показать или скрыть шкалу и линии оценки Stockfish"
+            className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition ${
+              showEvalPanel
+                ? 'border-[#82bc3f] bg-[var(--accent-green-soft)] text-[#a1db5e]'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            } disabled:opacity-40`}
+            data-testid="toggle-eval-btn"
+          >
+            <Gauge className="h-3.5 w-3.5" />
+            Оценка
+          </button>
+        ) : null}
       </div>
 
-      {/* Сворачиваемый блок топ-линий Stockfish (Этап 2) */}
-      {showEvalPanel && (
+      {/* Сворачиваемый блок топ-линий Stockfish */}
+      {showEvalPanel && (!isRatedGame || game.status === 'finished') && (
         <div
           className="border-b border-[var(--border-subtle)] bg-[var(--bg-app)]/70 px-3.5 py-2 text-xs"
           data-testid="engine-lines-drawer"
         >
           <div className="mb-1 flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
             <span>Линии Stockfish</span>
-            <span>{isEvaluating ? 'Расчёт…' : evaluation?.engine_name ?? 'Готово'}</span>
+            <span>{isEvaluating ? 'Расчёт…' : (evaluation?.engine_name ?? 'Готово')}</span>
           </div>
           {evaluation && evaluation.lines.length > 0 ? (
             <div className="space-y-1 font-mono text-[11px]">
@@ -457,7 +589,9 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
             </div>
           ) : (
             <div className="text-[11px] text-[var(--text-muted)]">
-              {isEvaluating ? 'Вычисляется оценка позиции…' : 'Нет доступных линий для финальной позиции.'}
+              {isEvaluating
+                ? 'Вычисляется оценка позиции…'
+                : 'Нет доступных линий для финальной позиции.'}
             </div>
           )}
         </div>
@@ -477,7 +611,14 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
               {game.result.result_pgn}
             </span>
           </div>
-          <p className="mt-1 text-xs text-[var(--text-secondary)]">{game.result.reason_ru}</p>
+          <div className="mt-1 flex items-center justify-between text-xs text-[var(--text-secondary)]">
+            <span>{game.result.reason_ru}</span>
+            {game.rating_delta !== null && (
+              <span className="font-mono font-semibold text-[var(--text-primary)]">
+                Elo {game.player_rating_after} ({game.rating_delta >= 0 ? `+${game.rating_delta}` : game.rating_delta})
+              </span>
+            )}
+          </div>
           <div className="mt-2.5 grid grid-cols-2 gap-2">
             <button
               type="button"
@@ -486,7 +627,7 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
               data-testid="rematch-btn"
             >
               <RefreshCw className="h-3.5 w-3.5" />
-              Повторная игра
+              Реванш
             </button>
             <button
               type="button"
@@ -501,76 +642,146 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
         </div>
       )}
 
-      {/* Предупреждение о повторении позиции / 50 ходах */}
       {game.status === 'active' && game.draw_warning_ru && (
         <div className="border-b border-[var(--border-subtle)] bg-[#3a311d] px-3.5 py-1.5 text-[11px] text-[#f2d07e]">
           {game.draw_warning_ru}
         </div>
       )}
 
-      {/* Список ходов с нумерацией */}
-      <div
-        className="min-h-[140px] flex-1 overflow-y-auto px-2 py-2"
-        data-testid="move-list-container"
-      >
-        {movePairs.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center px-4 text-center text-xs text-[var(--text-muted)]">
-            {isEngineThinking
-              ? 'Stockfish обдумывает первый ход…'
-              : 'Сделайте ход на доске перетаскиванием фигуры или двумя кликами.'}
-          </div>
-        ) : (
-          <div className="space-y-0.5 text-xs">
-            {movePairs.map((row) => (
-              <div
-                key={row.moveNumber}
-                className="grid grid-cols-[38px_1fr_1fr] items-center rounded px-1.5 py-0.5 odd:bg-[var(--bg-app)]/35"
-              >
-                <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
-                  {row.moveNumber}.
-                </span>
-
-                {row.white ? (
-                  <button
-                    type="button"
-                    onClick={() => goToPly(row.white!.ply)}
-                    className={`truncate rounded px-2 py-1 text-left font-medium tabular-nums transition ${
-                      viewedPly === row.white.ply
-                        ? 'bg-[var(--bg-active-ply)] font-semibold text-white'
-                        : 'text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
-                    }`}
-                    data-testid={`move-ply-${row.white.ply}`}
-                  >
-                    {formatMoveNotation(row.white, notationFormat)}
-                  </button>
-                ) : (
-                  <span className="px-2 py-1 text-[var(--text-muted)]">…</span>
-                )}
-
-                {row.black ? (
-                  <button
-                    type="button"
-                    onClick={() => goToPly(row.black!.ply)}
-                    className={`truncate rounded px-2 py-1 text-left font-medium tabular-nums transition ${
-                      viewedPly === row.black.ply
-                        ? 'bg-[var(--bg-active-ply)] font-semibold text-white'
-                        : 'text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
-                    }`}
-                    data-testid={`move-ply-${row.black.ply}`}
-                  >
-                    {formatMoveNotation(row.black, notationFormat)}
-                  </button>
-                ) : (
-                  <span />
-                )}
-              </div>
-            ))}
-            <div ref={movesEndRef} />
-          </div>
-        )}
+      {/* Вкладки правой панели: Ходы / История боёв */}
+      <div className="grid grid-cols-2 border-b border-[var(--border-subtle)] bg-[var(--bg-app)]/40 text-xs font-semibold">
+        <button
+          type="button"
+          onClick={() => setActiveRightTab('moves')}
+          className={`py-2 text-center transition ${
+            activeRightTab === 'moves'
+              ? 'border-b-2 border-[#82bc3f] text-[var(--text-primary)]'
+              : 'text-[var(--text-secondary)] hover:text-white'
+          }`}
+          data-testid="tab-moves"
+        >
+          Ходы ({game.ply_count})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveRightTab('battles')}
+          className={`flex items-center justify-center gap-1.5 py-2 text-center transition ${
+            activeRightTab === 'battles'
+              ? 'border-b-2 border-[#82bc3f] text-[var(--text-primary)]'
+              : 'text-[var(--text-secondary)] hover:text-white'
+          }`}
+          data-testid="tab-battles"
+        >
+          <History className="h-3.5 w-3.5" />
+          История боёв
+        </button>
       </div>
 
-      {/* Плашка возврата из истории к текущей позиции */}
+      {/* Список ходов или вкладка истории боёв */}
+      {activeRightTab === 'battles' ? (
+        <div
+          className="min-h-[130px] flex-1 overflow-y-auto divide-y divide-[var(--border-subtle)] px-2 py-1"
+          data-testid="panel-battles-list"
+        >
+          {recentBattles.length === 0 ? (
+            <div className="flex h-full items-center justify-center px-4 text-center text-xs text-[var(--text-muted)]">
+              История боёв пока пуста.
+            </div>
+          ) : (
+            recentBattles.map((b) => {
+              const isCurrent = b.public_id === game.game_id;
+              return (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => {
+                    void openArchiveGame(b.id).then((ok) => {
+                      if (ok) setActiveRightTab('moves');
+                    });
+                  }}
+                  className={`flex w-full items-center justify-between gap-2 rounded px-2 py-2 text-left text-xs transition ${
+                    isCurrent
+                      ? 'bg-[var(--bg-elevated)] text-white'
+                      : 'text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/60'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold">{b.opponent_name}</div>
+                    <div className="text-[10px] text-[var(--text-secondary)]">
+                      {Math.ceil(b.ply_count / 2)} х. · {b.is_rated ? 'Рейтинг' : 'Тренировка'}
+                    </div>
+                  </div>
+                  <span className="shrink-0 rounded bg-[var(--bg-app)] px-1.5 py-0.5 font-mono text-[11px] font-bold text-[#9bd45a]">
+                    {b.status === 'completed' ? (b.result ?? '*') : 'В игре'}
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+      ) : (
+        <div
+          className="min-h-[130px] flex-1 overflow-y-auto px-2 py-2"
+          data-testid="move-list-container"
+        >
+          {movePairs.length === 0 ? (
+            <div className="flex h-full flex-col items-center justify-center px-4 text-center text-xs text-[var(--text-muted)]">
+              {isEngineThinking
+                ? `${game.bot?.name_ru ?? 'Соперник'} обдумывает первый ход…`
+                : 'Сделайте ход на доске перетаскиванием фигуры или двумя кликами.'}
+            </div>
+          ) : (
+            <div className="space-y-0.5 text-xs">
+              {movePairs.map((row) => (
+                <div
+                  key={row.moveNumber}
+                  className="grid grid-cols-[38px_1fr_1fr] items-center rounded px-1.5 py-0.5 odd:bg-[var(--bg-app)]/35"
+                >
+                  <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
+                    {row.moveNumber}.
+                  </span>
+
+                  {row.white ? (
+                    <button
+                      type="button"
+                      onClick={() => goToPly(row.white!.ply)}
+                      className={`truncate rounded px-2 py-1 text-left font-medium tabular-nums transition ${
+                        viewedPly === row.white.ply
+                          ? 'bg-[var(--bg-active-ply)] font-semibold text-white'
+                          : 'text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+                      }`}
+                      data-testid={`move-ply-${row.white.ply}`}
+                    >
+                      {formatMoveNotation(row.white, notationFormat)}
+                    </button>
+                  ) : (
+                    <span className="px-2 py-1 text-[var(--text-muted)]">…</span>
+                  )}
+
+                  {row.black ? (
+                    <button
+                      type="button"
+                      onClick={() => goToPly(row.black!.ply)}
+                      className={`truncate rounded px-2 py-1 text-left font-medium tabular-nums transition ${
+                        viewedPly === row.black.ply
+                          ? 'bg-[var(--bg-active-ply)] font-semibold text-white'
+                          : 'text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+                      }`}
+                      data-testid={`move-ply-${row.black.ply}`}
+                    >
+                      {formatMoveNotation(row.black, notationFormat)}
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                </div>
+              ))}
+              <div ref={movesEndRef} />
+            </div>
+          )}
+        </div>
+      )}
+
       {isViewingHistory && (
         <div className="flex items-center justify-between border-t border-[var(--border-subtle)] bg-[#2d3722] px-3 py-1.5 text-xs">
           <span className="text-[#cce8a9]">
@@ -587,7 +798,7 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
         </div>
       )}
 
-      {/* Навигация по ходам (|<  <  >  >|) */}
+      {/* Навигация по ходам */}
       <div className="grid grid-cols-4 gap-1 border-t border-[var(--border-subtle)] bg-[var(--bg-app)]/45 p-2">
         <button
           type="button"
@@ -631,7 +842,7 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
         </button>
       </div>
 
-      {/* Кнопки управления партией */}
+      {/* Кнопки управления партией и тренировочные инструменты */}
       <div className="space-y-1.5 border-t border-[var(--border-subtle)] p-2.5">
         {awaitingResignConfirm ? (
           <div
@@ -659,41 +870,65 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-3 gap-1.5">
-            <button
-              type="button"
-              onClick={() => void undoLastMove()}
-              disabled={!game.can_undo}
-              title="Отменить последний ход"
-              className="btn-chess-secondary flex items-center justify-center gap-1.5 rounded py-2 text-xs font-medium"
-              data-testid="undo-move-btn"
-            >
-              <Undo2 className="h-3.5 w-3.5" />
-              Отменить
-            </button>
+          <>
+            {!isRatedGame && (
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void requestStepHint()}
+                  disabled={!canRequestHint || isLoadingHint}
+                  title="1-е нажатие подсвечивает фигуру, 2-е рисует стрелку лучшего хода"
+                  className={`btn-chess-secondary flex items-center justify-center gap-1.5 rounded py-2 text-xs font-medium ${
+                    hintStage === 1 ? 'border-[#4a90e2] text-[#9ac8ff]' : ''
+                  }`}
+                  data-testid="hint-btn"
+                >
+                  <Lightbulb className="h-3.5 w-3.5 text-[#66aaff]" />
+                  {isLoadingHint
+                    ? 'Поиск…'
+                    : hintStage === 1
+                      ? 'Показать стрелку'
+                      : 'Подсказка'}
+                </button>
 
-            <button
-              type="button"
-              onClick={flipBoard}
-              title="Перевернуть доску"
-              className="btn-chess-secondary flex items-center justify-center gap-1.5 rounded py-2 text-xs font-medium"
-              data-testid="flip-board-btn"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Переворот
-            </button>
+                <button
+                  type="button"
+                  onClick={() => void undoLastMove()}
+                  disabled={!game.can_undo}
+                  title="Вернуть последний ход (Takeback)"
+                  className="btn-chess-secondary flex items-center justify-center gap-1.5 rounded py-2 text-xs font-medium"
+                  data-testid="undo-move-btn"
+                >
+                  <Undo2 className="h-3.5 w-3.5" />
+                  Вернуть ход
+                </button>
+              </div>
+            )}
 
-            <button
-              type="button"
-              onClick={clearUserShapes}
-              title="Очистить нарисованные стрелки и выделения полей"
-              className="btn-chess-secondary flex items-center justify-center gap-1 rounded py-2 text-xs font-medium"
-              data-testid="clear-arrows-btn"
-            >
-              <Eraser className="h-3.5 w-3.5" />
-              Стрелки{userShapesCount > 0 ? ` (${userShapesCount})` : ''}
-            </button>
-          </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={flipBoard}
+                title="Перевернуть доску"
+                className="btn-chess-secondary flex items-center justify-center gap-1.5 rounded py-1.5 text-xs font-medium"
+                data-testid="flip-board-btn"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Переворот
+              </button>
+
+              <button
+                type="button"
+                onClick={clearUserShapes}
+                title="Очистить нарисованные стрелки и выделения полей"
+                className="btn-chess-secondary flex items-center justify-center gap-1 rounded py-1.5 text-xs font-medium"
+                data-testid="clear-arrows-btn"
+              >
+                <Eraser className="h-3.5 w-3.5" />
+                Стрелки{userShapesCount > 0 ? ` (${userShapesCount})` : ''}
+              </button>
+            </div>
+          </>
         )}
 
         <div className="grid grid-cols-2 gap-1.5">
@@ -747,7 +982,7 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
             ) : (
               <>
                 <Copy className="h-3.5 w-3.5" />
-                Копировать FEN
+                FEN
               </>
             )}
           </button>
@@ -766,7 +1001,7 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
             ) : (
               <>
                 <Copy className="h-3.5 w-3.5" />
-                Копировать PGN
+                PGN
               </>
             )}
           </button>

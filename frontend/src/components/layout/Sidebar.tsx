@@ -5,6 +5,7 @@ import {
   Bot,
   Compass,
   GraduationCap,
+  History,
   Home,
   Menu,
   Puzzle,
@@ -30,13 +31,14 @@ interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   { id: 'home', labelRu: 'Главная', icon: Home, ready: true },
   { id: 'play', labelRu: 'Играть', icon: Swords, ready: true },
+  { id: 'history', labelRu: 'История боёв', icon: History, ready: true },
   { id: 'puzzles', labelRu: 'Задачи', icon: Puzzle, ready: false, stageBadge: 'Эт. 6' },
   { id: 'lessons', labelRu: 'Обучение', icon: GraduationCap, ready: false, stageBadge: 'Эт. 6' },
   { id: 'openings', labelRu: 'Дебюты', icon: BookOpen, ready: false, stageBadge: 'Эт. 6' },
   { id: 'analysis', labelRu: 'Анализ', icon: SearchCheck, ready: false, stageBadge: 'Эт. 5' },
   { id: 'coach', labelRu: 'ИИ-тренер', icon: Bot, ready: false, stageBadge: 'Эт. 8' },
-  { id: 'stats', labelRu: 'Статистика', icon: BarChart3, ready: false, stageBadge: 'Эт. 4' },
-  { id: 'archive', labelRu: 'Архив', icon: Archive, ready: false, stageBadge: 'Эт. 4' },
+  { id: 'stats', labelRu: 'Статистика', icon: BarChart3, ready: true },
+  { id: 'archive', labelRu: 'Архив', icon: Archive, ready: true },
   { id: 'settings', labelRu: 'Настройки', icon: Settings, ready: true },
 ];
 

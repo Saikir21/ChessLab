@@ -1,13 +1,25 @@
 import type {
+  ArchiveGameDetail,
+  ArchiveListResponse,
+  BackupCreateResponse,
+  BackupInfo,
+  BackupRestoreResponse,
+  BotProfile,
   DifficultyId,
   DifficultyPreset,
   EngineStatus,
   EvaluatePositionResponse,
   GameMode,
   GameState,
+  HintResponse,
+  ImportGamesResponse,
+  PlayMode,
   PlayerColorChoice,
+  PlayerProfile,
   PromotionRole,
+  StatsOverviewResponse,
   SystemHealthResponse,
+  TimeControl,
 } from '../types/chess';
 
 export class ApiError extends Error {
@@ -52,6 +64,8 @@ export const apiClient = {
 
   getPresets: () => requestJson<DifficultyPreset[]>('/api/v1/engine/presets'),
 
+  getBots: () => requestJson<BotProfile[]>('/api/v1/bots'),
+
   updateEngineConfig: (payload: {
     custom_path?: string | null;
     threads?: number;
@@ -86,7 +100,10 @@ export const apiClient = {
   createGame: (payload: {
     mode: GameMode;
     color: PlayerColorChoice;
-    difficulty: DifficultyId;
+    difficulty?: DifficultyId;
+    bot_id?: string | null;
+    play_mode?: PlayMode;
+    time_control?: TimeControl | null;
     initial_fen?: string | null;
   }) =>
     requestJson<GameState>('/api/v1/games', {
@@ -135,4 +152,124 @@ export const apiClient = {
     requestJson<GameState>(`/api/v1/games/${gameId}/rematch`, {
       method: 'POST',
     }),
+
+  claimFlag: (gameId: string) =>
+    requestJson<GameState>(`/api/v1/games/${gameId}/flag`, {
+      method: 'POST',
+    }),
+
+  requestHint: (gameId: string) =>
+    requestJson<HintResponse>(`/api/v1/games/${gameId}/hint`, {
+      method: 'POST',
+    }),
+
+  // Профиль и статистика (Этап 4)
+  getProfile: () => requestJson<PlayerProfile>('/api/v1/profile'),
+
+  getStatsOverview: () => requestJson<StatsOverviewResponse>('/api/v1/stats/overview'),
+
+  // Архив партий (Этап 4)
+  listArchiveGames: (params?: {
+    search?: string;
+    source?: string;
+    color?: string;
+    outcome?: string;
+    favorites_only?: boolean;
+    tag?: string;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.search) qs.set('search', params.search);
+    if (params?.source && params.source !== 'all') qs.set('source', params.source);
+    if (params?.color && params.color !== 'all') qs.set('color', params.color);
+    if (params?.outcome && params.outcome !== 'all') qs.set('outcome', params.outcome);
+    if (params?.favorites_only) qs.set('favorites_only', 'true');
+    if (params?.tag) qs.set('tag', params.tag);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    if (params?.offset) qs.set('offset', String(params.offset));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<ArchiveListResponse>(`/api/v1/archive/games${suffix}`);
+  },
+
+  getArchiveGame: (archiveId: number) =>
+    requestJson<ArchiveGameDetail>(`/api/v1/archive/games/${archiveId}`),
+
+  updateArchiveGame: (
+    archiveId: number,
+    payload: { is_favorite?: boolean; tags?: string[]; user_notes?: string },
+  ) =>
+    requestJson<ArchiveGameDetail>(`/api/v1/archive/games/${archiveId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteArchiveGame: (archiveId: number) =>
+    requestJson<{ deleted: boolean }>(`/api/v1/archive/games/${archiveId}`, {
+      method: 'DELETE',
+    }),
+
+  openArchiveGameOnBoard: (archiveId: number) =>
+    requestJson<GameState>(`/api/v1/archive/games/${archiveId}/open`, {
+      method: 'POST',
+    }),
+
+  importPgn: (payload: {
+    pgn_text: string;
+    default_player_name?: string | null;
+    tags?: string[];
+  }) =>
+    requestJson<ImportGamesResponse>('/api/v1/archive/import/pgn', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  importChessCom: (payload: { username: string; max_archives?: number }) =>
+    requestJson<ImportGamesResponse>('/api/v1/archive/import/chesscom', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  exportArchivePgnText: async (ids?: number[]): Promise<string> => {
+    const suffix = ids && ids.length > 0 ? `?ids=${ids.join(',')}` : '';
+    const response = await fetch(`/api/v1/archive/export.pgn${suffix}`);
+    if (!response.ok) {
+      throw new ApiError('Не удалось экспортировать PGN.', response.status);
+    }
+    return await response.text();
+  },
+
+  // Резервное копирование (Этап 4)
+  listBackups: () => requestJson<BackupInfo[]>('/api/v1/system/backups'),
+
+  createBackup: () =>
+    requestJson<BackupCreateResponse>('/api/v1/system/backups', {
+      method: 'POST',
+    }),
+
+  restoreBackup: (filename: string) =>
+    requestJson<BackupRestoreResponse>('/api/v1/system/backups/restore', {
+      method: 'POST',
+      body: JSON.stringify({ filename }),
+    }),
+
+  restoreBackupUpload: async (file: File): Promise<BackupRestoreResponse> => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const response = await fetch('/api/v1/system/backups/restore-upload', {
+      method: 'POST',
+      body: formData,
+    });
+    if (!response.ok) {
+      let detail = `Ошибка восстановления (${response.status})`;
+      try {
+        const data = (await response.json()) as { detail?: string };
+        if (data?.detail) detail = data.detail;
+      } catch {
+        // ignore
+      }
+      throw new ApiError(detail, response.status);
+    }
+    return (await response.json()) as BackupRestoreResponse;
+  },
 };

@@ -1,8 +1,13 @@
 import { Construction, Swords } from 'lucide-react';
 import type { NavSectionId } from '../../types/chess';
 
+type PendingSectionId = Exclude<
+  NavSectionId,
+  'home' | 'play' | 'history' | 'archive' | 'stats' | 'settings'
+>;
+
 const SECTION_META: Record<
-  Exclude<NavSectionId, 'home' | 'play' | 'settings'>,
+  PendingSectionId,
   { title: string; stage: string; summary: string }
 > = {
   puzzles: {
@@ -35,22 +40,10 @@ const SECTION_META: Record<
     summary:
       'Раздел находится в разработке. Подключение сменяемой локальной языковой модели и диалоговый разбор позиций запланированы после завершения аналитического ядра.',
   },
-  stats: {
-    title: 'Статистика прогресса',
-    stage: 'Этапы 4–5 дорожной карты',
-    summary:
-      'Раздел находится в разработке. Статистика будет строиться исключительно на реальных сыгранных и импортированных партиях из базы SQLite.',
-  },
-  archive: {
-    title: 'Архив партий и импорт с Chess.com',
-    stage: 'Этап 4 дорожной карты',
-    summary:
-      'Раздел находится в разработке. На Этапе 4 добавятся база SQLite, архив PGN и автоматическая загрузка истории партий вашего профиля Chess.com (Sainkir).',
-  },
 };
 
 interface InDevelopmentSectionProps {
-  sectionId: Exclude<NavSectionId, 'home' | 'play' | 'settings'>;
+  sectionId: PendingSectionId;
   onBackToPlay: () => void;
 }
 

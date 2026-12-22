@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+
 import chess
 import chess.pgn
 
@@ -63,22 +64,38 @@ SAN_TO_FIGURINE_MAP: tuple[tuple[str, str], ...] = (
     ("N", "♘"),
 )
 
+
 def _build_status_errors_ru() -> list[tuple[int, str]]:
     candidates: list[tuple[str, str]] = [
         ("STATUS_MISSING_KING", "На доске отсутствует один из королей."),
         ("STATUS_NO_WHITE_KING", "На доске отсутствует белый король."),
         ("STATUS_NO_BLACK_KING", "На доске отсутствует чёрный король."),
         ("STATUS_TOO_MANY_KINGS", "На доске слишком много королей."),
-        ("STATUS_PAWNS_ON_BACKRANK", "Пешки не могут находиться на 1-й или 8-й горизонтали."),
-        ("STATUS_TOO_MUCH_MATERIAL", "Превышено допустимое количество фигур или пешек на доске."),
+        (
+            "STATUS_PAWNS_ON_BACKRANK",
+            "Пешки не могут находиться на 1-й или 8-й горизонтали.",
+        ),
+        (
+            "STATUS_TOO_MUCH_MATERIAL",
+            "Превышено допустимое количество фигур или пешек на доске.",
+        ),
         ("STATUS_TOO_MANY_WHITE_PAWNS", "У белых больше 8 пешек."),
         ("STATUS_TOO_MANY_BLACK_PAWNS", "У чёрных больше 8 пешек."),
         ("STATUS_TOO_MANY_WHITE_PIECES", "У белых слишком много фигур."),
         ("STATUS_TOO_MANY_BLACK_PIECES", "У чёрных слишком много фигур."),
-        ("STATUS_INVALID_CASTLING_RIGHTS", "Некорректные флаги рокировки в строке FEN."),
+        (
+            "STATUS_INVALID_CASTLING_RIGHTS",
+            "Некорректные флаги рокировки в строке FEN.",
+        ),
         ("STATUS_BAD_CASTLING_RIGHTS", "Некорректные флаги рокировки в строке FEN."),
-        ("STATUS_INVALID_EP_SQUARE", "Некорректное поле взятия на проходе в строке FEN."),
-        ("STATUS_OPPOSITE_CHECK", "Сторона, которой не принадлежит ход, уже находится под шахом."),
+        (
+            "STATUS_INVALID_EP_SQUARE",
+            "Некорректное поле взятия на проходе в строке FEN.",
+        ),
+        (
+            "STATUS_OPPOSITE_CHECK",
+            "Сторона, которой не принадлежит ход, уже находится под шахом.",
+        ),
         ("STATUS_IMPOSSIBLE_CHECK", "Невозможная геометрия шаха на доске."),
         ("STATUS_EMPTY_BOARD", "Доска полностью пуста."),
         ("STATUS_EMPTY", "Доска полностью пуста."),
@@ -147,7 +164,9 @@ def validate_fen_string(fen: str) -> tuple[bool, str | None, str | None]:
     return True, board.fen(), None
 
 
-def compute_legal_destinations(board: chess.Board) -> tuple[dict[str, list[str]], list[str]]:
+def compute_legal_destinations(
+    board: chess.Board,
+) -> tuple[dict[str, list[str]], list[str]]:
     """Формирует карту допустимых полей назначения для Chessground и список пар превращения пешки."""
     dests: dict[str, list[str]] = {}
     promotion_pairs: set[str] = set()
@@ -165,7 +184,9 @@ def compute_legal_destinations(board: chess.Board) -> tuple[dict[str, list[str]]
         if board.is_castling(move):
             is_kingside = chess.square_file(move.to_square) > chess.square_file(move.from_square)
             rook_file = 7 if is_kingside else 0
-            rook_sq = chess.square_name(chess.square(rook_file, chess.square_rank(move.from_square)))
+            rook_sq = chess.square_name(
+                chess.square(rook_file, chess.square_rank(move.from_square))
+            )
             if rook_sq not in bucket:
                 bucket.append(rook_sq)
 
@@ -230,7 +251,9 @@ def resolve_user_move(
     return candidate
 
 
-def detect_game_termination(board: chess.Board) -> tuple[GameResultSchema | None, str | None]:
+def detect_game_termination(
+    board: chess.Board,
+) -> tuple[GameResultSchema | None, str | None]:
     """Проверяет завершение партии по всем правилам ФИДЕ и онлайн-шахмат.
 
     Возвращает (результат_если_завершена, предупреждение_о_приближении_ничьей).
@@ -259,7 +282,10 @@ def detect_game_termination(board: chess.Board) -> tuple[GameResultSchema | None
             )
 
         reason_map: dict[chess.Termination, tuple[str, str]] = {
-            chess.Termination.STALEMATE: ("stalemate", "Пат — у стороны очереди хода нет допустимых ходов"),
+            chess.Termination.STALEMATE: (
+                "stalemate",
+                "Пат — у стороны очереди хода нет допустимых ходов",
+            ),
             chess.Termination.INSUFFICIENT_MATERIAL: (
                 "insufficient_material",
                 "Ничья из-за недостаточности материала для мата",
@@ -315,6 +341,7 @@ def calculate_material_and_captures(
     for uci in uci_moves:
         move = chess.Move.from_uci(uci)
         if board.is_capture(move):
+            captured_piece: chess.Piece | None
             if board.is_en_passant(move):
                 captured_piece = chess.Piece(chess.PAWN, not board.turn)
             else:
@@ -346,12 +373,8 @@ def calculate_material_and_captures(
     captured_by_white.sort(key=lambda s: CAPTURE_DISPLAY_ORDER.get(s, 9))
     captured_by_black.sort(key=lambda s: CAPTURE_DISPLAY_ORDER.get(s, 9))
 
-    white_score = sum(
-        len(board.pieces(pt, chess.WHITE)) * val for pt, val in PIECE_VALUES.items()
-    )
-    black_score = sum(
-        len(board.pieces(pt, chess.BLACK)) * val for pt, val in PIECE_VALUES.items()
-    )
+    white_score = sum(len(board.pieces(pt, chess.WHITE)) * val for pt, val in PIECE_VALUES.items())
+    black_score = sum(len(board.pieces(pt, chess.BLACK)) * val for pt, val in PIECE_VALUES.items())
 
     return MaterialStateSchema(
         captured_by_white=captured_by_white,

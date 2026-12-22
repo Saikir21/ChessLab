@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 import asyncio
-import math
+import contextlib
 import os
 import random
 import shutil
@@ -22,6 +22,8 @@ import chess
 import chess.engine
 
 from app.config import AppSettings, EngineConfigStore, PersistedEngineConfig
+from app.domains.bots.profiles import BotProfile
+from app.domains.bots.selector import BotMoveSelector
 from app.domains.chess_rules.service import (
     cp_to_win_percent,
     san_to_figurine,
@@ -147,7 +149,7 @@ class StockfishManager:
             if options:
                 await engine.configure(options)
             return engine
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             raise EngineUnavailableError(
                 "Превышено время ожидания ответа UCI от процесса Stockfish."
             ) from exc
@@ -251,151 +253,90 @@ class StockfishManager:
         self._eval_engine = await self._spawn_uci_engine(binary)
         return self._eval_engine
 
-    async def select_bot_move(
+    async def analyse_candidates(
         self,
         board: chess.Board,
-        difficulty: DifficultyId,
-        rng: random.Random | None = None,
-    ) -> chess.Move:
-        """Асинхронно выбирает ход компьютера с учётом выбранного уровня сложности."""
-        legal_moves = list(board.legal_moves)
-        if not legal_moves:
-            raise ValueError("В позиции нет допустимых ходов.")
-        if len(legal_moves) == 1:
-            return legal_moves[0]
-
-        rand = rng or random.Random()
-
+        multipv: int,
+        nodes: int,
+        think_time: float,
+    ) -> list[tuple[chess.Move, int]]:
+        """Возвращает кандидатов MultiPV: (ход, оценка в cp с точки зрения стороны хода)."""
+        legal_count = board.legal_moves.count()
+        if legal_count == 0:
+            return []
         async with self._bot_lock:
             engine = await self._ensure_bot_engine()
             try:
-                if difficulty in ("beginner", "amateur"):
-                    return await self._select_soft_multipv_move(
-                        engine=engine,
-                        board=board,
-                        difficulty=difficulty,
-                        legal_moves=legal_moves,
-                        rand=rand,
-                    )
-
-                # Уровни club / strong / maximum используют штатные опции UCI Stockfish
-                uci_opts: dict[str, int | bool] = {}
-                if difficulty == "club":
-                    if "UCI_LimitStrength" in engine.options:
-                        uci_opts["UCI_LimitStrength"] = True
-                    if "UCI_Elo" in engine.options:
-                        min_elo = getattr(engine.options["UCI_Elo"], "min", 1320) or 1320
-                        uci_opts["UCI_Elo"] = max(int(min_elo), 1350)
-                    limit = chess.engine.Limit(time=0.20, depth=8)
-                elif difficulty == "strong":
-                    if "UCI_LimitStrength" in engine.options:
-                        uci_opts["UCI_LimitStrength"] = True
-                    if "UCI_Elo" in engine.options:
-                        min_elo = getattr(engine.options["UCI_Elo"], "min", 1320) or 1320
-                        uci_opts["UCI_Elo"] = max(int(min_elo), 1750)
-                    limit = chess.engine.Limit(time=0.35, depth=12)
-                else:  # maximum
-                    if "UCI_LimitStrength" in engine.options:
-                        uci_opts["UCI_LimitStrength"] = False
-                    if "Skill Level" in engine.options:
-                        uci_opts["Skill Level"] = 20
-                    limit = chess.engine.Limit(time=0.50, depth=15)
-
-                if uci_opts:
-                    await engine.configure(uci_opts)
-
-                play_res = await engine.play(board, limit)
-                if play_res.move is None or play_res.move not in board.legal_moves:
-                    return legal_moves[0]
-                return play_res.move
+                opts: dict[str, int | bool] = {}
+                if "UCI_LimitStrength" in engine.options:
+                    opts["UCI_LimitStrength"] = False
+                if "Skill Level" in engine.options:
+                    opts["Skill Level"] = 20
+                if opts:
+                    await engine.configure(opts)
+                infos = await engine.analyse(
+                    board,
+                    chess.engine.Limit(nodes=nodes, time=think_time),
+                    multipv=max(1, min(multipv, legal_count)),
+                )
             except chess.engine.EngineTerminatedError as exc:
                 self._bot_engine = None
                 raise EngineUnavailableError(
                     "Процесс Stockfish неожиданно завершился. Повторите ход."
                 ) from exc
 
-    async def _select_soft_multipv_move(
-        self,
-        engine: chess.engine.UciProtocol,
-        board: chess.Board,
-        difficulty: DifficultyId,
-        legal_moves: list[chess.Move],
-        rand: random.Random,
-    ) -> chess.Move:
-        """Мягкий выбор хода для уровней 'beginner' и 'amateur' поверх MultiPV.
-
-        Поскольку штатный UCI_Elo в Stockfish ограничен снизу 1320 Elo,
-        мы оцениваем широкий список кандидатов на малой глубине/числе узлов
-        и выбираем ход по распределению Больцмана с естественной человеческой погрешностью.
-        """
-        opts: dict[str, int | bool] = {}
-        if "UCI_LimitStrength" in engine.options:
-            opts["UCI_LimitStrength"] = False
-        if "Skill Level" in engine.options:
-            opts["Skill Level"] = 0 if difficulty == "beginner" else 3
-        if opts:
-            await engine.configure(opts)
-
-        if difficulty == "beginner":
-            multipv = min(len(legal_moves), 12)
-            limit = chess.engine.Limit(nodes=90, time=0.08)
-            temperature = 195.0
-            blunder_chance = 0.24
-        else:  # amateur
-            multipv = min(len(legal_moves), 6)
-            limit = chess.engine.Limit(nodes=350, time=0.14)
-            temperature = 85.0
-            blunder_chance = 0.07
-
-        infos = await engine.analyse(board, limit, multipv=multipv)
-        if not isinstance(infos, list):
-            infos = [infos]
-
         candidates: list[tuple[chess.Move, int]] = []
-        for info in infos:
+        seen: set[chess.Move] = set()
+        for info in infos if isinstance(infos, list) else [infos]:
             pv = info.get("pv")
             score_obj = info.get("score")
-            if not pv or score_obj is None:
+            if not pv or score_obj is None or pv[0] in seen or pv[0] not in board.legal_moves:
                 continue
-            mv = pv[0]
-            if mv not in board.legal_moves:
-                continue
-            pov = score_obj.pov(board.turn)
-            cp = pov.score(mate_score=10000)
-            if cp is None:
-                cp = 0
-            candidates.append((mv, cp))
+            cp = score_obj.pov(board.turn).score(mate_score=10000)
+            candidates.append((pv[0], 0 if cp is None else cp))
+            seen.add(pv[0])
+        return candidates
 
-        if not candidates:
-            return rand.choice(legal_moves)
+    async def select_bot_move(
+        self,
+        board: chess.Board,
+        profile: BotProfile,
+        rng: random.Random | None = None,
+    ) -> chess.Move:
+        """Асинхронно выбирает ход бота: кандидаты Stockfish + BotMoveSelector."""
+        legal_moves = list(board.legal_moves)
+        if not legal_moves:
+            raise ValueError("В позиции нет допустимых ходов.")
+        if len(legal_moves) == 1:
+            return legal_moves[0]
+        candidates = await self.analyse_candidates(
+            board, profile.multipv, profile.nodes, profile.think_time
+        )
+        return BotMoveSelector(profile, rng).choose(board, candidates)
 
-        candidates.sort(key=lambda item: item[1], reverse=True)
-        best_cp = candidates[0][1]
-
-        # На учебном уровне иногда делаем естественный неточный ход из второй половины списка
-        # (но избегаем прямой подставы под мат в 1 ход, если есть альтернатива)
-        if rand.random() < blunder_chance and len(legal_moves) > 2:
-            non_self_mate = [m for m, cp in candidates if cp > -8500]
-            pool = non_self_mate[1:] if len(non_self_mate) > 1 else [m for m, _ in candidates]
-            if pool:
-                return rand.choice(pool)
-
-        weights: list[float] = []
-        for move, cp in candidates:
-            delta = max(0.0, float(best_cp - cp))
-            # Лёгкий бонус естественным развивающим ходам в дебюте вместо бессмысленных ходов крайними пешками
-            piece = board.piece_at(move.from_square)
-            natural_bonus = 1.0
-            if board.fullmove_number <= 10 and piece is not None:
-                if piece.piece_type in (chess.KNIGHT, chess.BISHOP) or board.is_castling(move):
-                    natural_bonus = 1.35
-                elif piece.piece_type == chess.ROOK and not board.is_capture(move):
-                    natural_bonus = 0.65
-            w = math.exp(-delta / temperature) * natural_bonus
-            weights.append(max(w, 1e-4))
-
-        chosen = rand.choices([m for m, _ in candidates], weights=weights, k=1)[0]
-        return chosen
+    async def quick_best_move(
+        self, board: chess.Board, think_time: float = 0.3
+    ) -> chess.Move | None:
+        """Лучший ход полной силы для подсказки (слот оценки, без отмены панели анализа)."""
+        if board.legal_moves.count() == 0:
+            return None
+        async with self._eval_lock:
+            engine = await self._ensure_eval_engine()
+            try:
+                opts: dict[str, int | bool] = {}
+                if "UCI_LimitStrength" in engine.options:
+                    opts["UCI_LimitStrength"] = False
+                if "Skill Level" in engine.options:
+                    opts["Skill Level"] = 20
+                if opts:
+                    await engine.configure(opts)
+                res = await engine.play(board, chess.engine.Limit(time=think_time, depth=14))
+            except chess.engine.EngineTerminatedError as exc:
+                self._eval_engine = None
+                raise EngineUnavailableError("Процесс Stockfish неожиданно завершился.") from exc
+        if res.move is None or res.move not in board.legal_moves:
+            return None
+        return res.move
 
     async def evaluate_position(
         self,
@@ -406,10 +347,8 @@ class StockfishManager:
         """Оценивает позицию с MultiPV, автоматически отменяя предыдущий незавершённый запрос оценки."""
         if self._active_eval_task is not None and not self._active_eval_task.done():
             self._active_eval_task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError, Exception):  # noqa: BLE001
                 await self._active_eval_task
-            except (asyncio.CancelledError, Exception):
-                pass
 
         task = asyncio.create_task(self._run_evaluation(fen=fen, multipv=multipv, depth=depth))
         self._active_eval_task = task
@@ -427,7 +366,7 @@ class StockfishManager:
             mate_val: int | None = None
             cp_val: int | None = 0
             if outcome and outcome.termination == chess.Termination.CHECKMATE:
-                mate_val = 0 if outcome.winner == chess.BLACK else 0
+                mate_val = 0
                 cp_val = None
                 win_pct = 100.0 if outcome.winner == chess.WHITE else 0.0
             else:
@@ -519,11 +458,10 @@ class StockfishManager:
             return
         try:
             await asyncio.wait_for(engine.quit(), timeout=1.5)
-        except Exception:
-            try:
-                engine.close()
-            except Exception:
-                pass
+        except Exception:  # noqa: BLE001 — процесс мог уже завершиться любым способом
+            transport = getattr(engine, "transport", None)
+            if transport is not None:
+                transport.close()
 
     async def aclose(self) -> None:
         """Корректно завершает все дочерние процессы Stockfish."""

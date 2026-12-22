@@ -71,10 +71,10 @@ test.describe('ChessLab E2E — Этапы 1 и 2', () => {
       path: path.join(SCREENSHOT_DIR, '01_setup_desktop.png'),
     });
 
-    // 2. Старт партии против Stockfish (Белые, уровень «Учебный»)
+    // 2. Старт партии против бота «Петя» (Белые, тренировочный режим)
     await page.getByTestId('mode-vs-computer').click();
     await page.getByTestId('color-white').click();
-    await page.getByTestId('difficulty-beginner').click();
+    await page.getByTestId('bot-petya').click();
     await page.getByTestId('start-game-btn').click();
 
     await expect(page.getByTestId('active-game-panel')).toBeVisible();
@@ -147,16 +147,22 @@ test.describe('ChessLab E2E — Этапы 1 и 2', () => {
       path: path.join(SCREENSHOT_DIR, '04_checkmate_result.png'),
     });
 
-    // 4. Проверка разделов «Главная» и «Настройки»
+    // 4. Проверка разделов «Главная», «Архив», «Статистика» и «Настройки»
     await page.locator('#nav-home').click();
     await expect(page.getByText('Рабочее пространство ChessLab')).toBeVisible();
-    await expect(page.getByText('~450 Elo')).toBeVisible();
+    await expect(page.getByText('Elo')).toBeVisible();
     await page.screenshot({
       path: path.join(SCREENSHOT_DIR, '05_home_page.png'),
     });
 
+    await page.locator('#nav-archive').click();
+    await expect(page.getByTestId('archive-section')).toBeVisible();
+
+    await page.locator('#nav-stats').click();
+    await expect(page.getByTestId('stats-section')).toBeVisible();
+
     await page.locator('#nav-settings').click();
-    await expect(page.getByText('Настройки интерфейса и движка')).toBeVisible();
+    await expect(page.getByText('Настройки, движок и резервные копии')).toBeVisible();
     await page.getByTestId('notation-ru').click();
     await page.screenshot({
       path: path.join(SCREENSHOT_DIR, '06_settings_page.png'),

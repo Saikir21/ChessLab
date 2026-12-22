@@ -1,8 +1,9 @@
-import { Check, Cpu, RotateCcw, Volume2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Check, Cpu, DatabaseBackup, Download, RotateCcw, Upload, Volume2 } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { apiClient } from '../../api/client';
 import { useGameStore } from '../../stores/gameStore';
 import { useSettingsStore } from '../../stores/settingsStore';
-import type { AnimationSpeed, NotationFormat } from '../../types/chess';
+import type { AnimationSpeed, BackupInfo, NotationFormat } from '../../types/chess';
 import { playChessSound } from '../../utils/chessHelpers';
 
 interface ToggleRowProps {
@@ -47,25 +48,62 @@ function ToggleRow({ id, label, description, checked, onChange }: ToggleRowProps
   );
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} Б`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} МБ`;
+}
+
 export function SettingsSection() {
   const settings = useSettingsStore();
   const engineStatus = useGameStore((s) => s.engineStatus);
   const updateEngineSettings = useGameStore((s) => s.updateEngineSettings);
+  const initializeApp = useGameStore((s) => s.initializeApp);
   const errorBanner = useGameStore((s) => s.errorBanner);
   const clearError = useGameStore((s) => s.clearError);
 
-  const [customPath, setCustomPath] = useState(engineStatus?.custom_path ?? '');
-  const [threads, setThreads] = useState(engineStatus?.threads ?? 2);
-  const [hashMb, setHashMb] = useState(engineStatus?.hash_mb ?? 64);
+  const [customPathDraft, setCustomPathDraft] = useState<string | null>(null);
+  const [threadsDraft, setThreadsDraft] = useState<number | null>(null);
+  const [hashMbDraft, setHashMbDraft] = useState<number | null>(null);
+  const customPath = customPathDraft ?? engineStatus?.custom_path ?? '';
+  const threads = threadsDraft ?? engineStatus?.threads ?? 2;
+  const hashMb = hashMbDraft ?? engineStatus?.hash_mb ?? 64;
+  const setCustomPath = (v: string) => setCustomPathDraft(v);
+  const setThreads = (v: number) => setThreadsDraft(v);
+  const setHashMb = (v: number) => setHashMbDraft(v);
   const [engineSavedFeedback, setEngineSavedFeedback] = useState(false);
 
-  useEffect(() => {
-    if (engineStatus) {
-      setCustomPath(engineStatus.custom_path ?? '');
-      setThreads(engineStatus.threads);
-      setHashMb(engineStatus.hash_mb);
+  // Резервные копии SQLite (Этап 4)
+  const [backups, setBackups] = useState<BackupInfo[]>([]);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupMessage, setBackupMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null,
+  );
+  const restoreFileRef = useRef<HTMLInputElement | null>(null);
+
+  const loadBackups = useCallback(async () => {
+    try {
+      const list = await apiClient.listBackups();
+      setBackups(list);
+    } catch {
+      // ignore
     }
-  }, [engineStatus]);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const list = await apiClient.listBackups();
+        if (!cancelled) setBackups(list);
+      } catch {
+        // ignore
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleSaveEngine = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,6 +133,62 @@ export function SettingsSection() {
     }
   };
 
+  const handleCreateBackup = async () => {
+    setBackupBusy(true);
+    setBackupMessage(null);
+    try {
+      const res = await apiClient.createBackup();
+      setBackupMessage({ type: 'ok', text: res.message_ru });
+      await loadBackups();
+    } catch (err) {
+      setBackupMessage({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Ошибка создания резервной копии.',
+      });
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleRestoreByName = async (filename: string) => {
+    setBackupBusy(true);
+    setBackupMessage(null);
+    try {
+      const res = await apiClient.restoreBackup(filename);
+      setBackupMessage({ type: 'ok', text: res.message_ru });
+      await initializeApp();
+      await loadBackups();
+    } catch (err) {
+      setBackupMessage({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Ошибка восстановления из резервной копии.',
+      });
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleRestoreFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBackupBusy(true);
+    setBackupMessage(null);
+    try {
+      const res = await apiClient.restoreBackupUpload(file);
+      setBackupMessage({ type: 'ok', text: res.message_ru });
+      await initializeApp();
+      await loadBackups();
+    } catch (err) {
+      setBackupMessage({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Не удалось восстановить базу из файла.',
+      });
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
   const notationOptions: Array<{ id: NotationFormat; label: string; sample: string }> = [
     { id: 'figurine', label: 'Фигурная', sample: '1. e4 e5 2. ♘f3 ♘c6 3. ♗b5' },
     { id: 'ru', label: 'Русская', sample: '1. e4 e5 2. Кf3 Кc6 3. Сb5' },
@@ -112,10 +206,10 @@ export function SettingsSection() {
       <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-4">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-[var(--text-primary)]">
-            Настройки интерфейса и движка
+            Настройки, движок и резервные копии
           </h1>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Все параметры автоматически сохраняются локально между запусками приложения
+            Все параметры и база данных хранятся локально на вашей машине
           </p>
         </div>
 
@@ -131,14 +225,13 @@ export function SettingsSection() {
       </div>
 
       <div className="mt-6 space-y-6 pb-8">
-        {/* Блок 1: Доска, нотация и визуальные подсказки */}
+        {/* Блок 1: Доска и нотация */}
         <section className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-5">
           <h2 className="text-sm font-bold text-[var(--text-primary)]">
             Шахматная доска и нотация
           </h2>
 
           <div className="mt-3 divide-y divide-[var(--border-subtle)]">
-            {/* Формат шахматной нотации */}
             <div className="py-3">
               <div className="text-sm font-medium text-[var(--text-primary)]">
                 Формат записи ходов
@@ -204,7 +297,7 @@ export function SettingsSection() {
           </div>
         </section>
 
-        {/* Блок 2: Анимации и звук */}
+        {/* Блок 2: Звук и анимация */}
         <section className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-5">
           <h2 className="text-sm font-bold text-[var(--text-primary)]">Звук и анимация</h2>
 
@@ -403,6 +496,116 @@ export function SettingsSection() {
               </button>
             </div>
           </form>
+        </section>
+
+        {/* Блок 4: Резервное копирование и восстановление SQLite (Этап 4) */}
+        <section
+          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-5"
+          data-testid="backups-settings-section"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <DatabaseBackup className="h-4 w-4 text-[#89c446]" />
+              <div>
+                <h2 className="text-sm font-bold text-[var(--text-primary)]">
+                  Резервное копирование базы данных SQLite
+                </h2>
+                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                  Горячий снимок через sqlite3.backup() + экспорт всех партий all_games.pgn и SHA-256 манифест
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <input
+                ref={restoreFileRef}
+                type="file"
+                accept=".tar.gz,application/gzip"
+                onChange={(e) => void handleRestoreFileSelected(e)}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={backupBusy}
+                onClick={() => restoreFileRef.current?.click()}
+                className="btn-chess-secondary flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium"
+                data-testid="restore-upload-btn"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                Из файла .tar.gz
+              </button>
+
+              <button
+                type="button"
+                disabled={backupBusy}
+                onClick={() => void handleCreateBackup()}
+                className="btn-chess-primary flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold"
+                data-testid="create-backup-btn"
+              >
+                <DatabaseBackup className="h-3.5 w-3.5" />
+                {backupBusy ? 'Выполняется…' : 'Создать бэкап'}
+              </button>
+            </div>
+          </div>
+
+          {backupMessage && (
+            <div
+              className={`mt-3 rounded border px-3 py-2 text-xs ${
+                backupMessage.type === 'ok'
+                  ? 'border-[#5d892c] bg-[var(--accent-green-soft)] text-[#d8f3b8]'
+                  : 'border-[var(--danger)]/60 bg-[var(--danger-soft)] text-white'
+              }`}
+              data-testid="backup-status-msg"
+            >
+              {backupMessage.text}
+            </div>
+          )}
+
+          <div className="mt-4">
+            {backups.length === 0 ? (
+              <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-app)]/50 p-3 text-xs text-[var(--text-muted)]">
+                Резервные копии ещё не создавались. Нажмите «Создать бэкап», чтобы сохранить архив в каталог backups/.
+              </div>
+            ) : (
+              <div className="divide-y divide-[var(--border-subtle)] rounded border border-[var(--border-subtle)] bg-[var(--bg-app)]/50 text-xs">
+                {backups.map((b) => (
+                  <div
+                    key={b.filename}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate font-mono font-semibold text-[var(--text-primary)]">
+                        {b.filename}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                        Размер: {formatBytes(b.size_bytes)}
+                        {b.games_count !== null ? ` · Партий: ${b.games_count}` : ''}
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      <a
+                        href={`/api/v1/system/backups/${encodeURIComponent(b.filename)}`}
+                        download={b.filename}
+                        className="btn-chess-secondary flex items-center gap-1 rounded px-2.5 py-1 text-[11px]"
+                      >
+                        <Download className="h-3 w-3" />
+                        Скачать
+                      </a>
+                      <button
+                        type="button"
+                        disabled={backupBusy}
+                        onClick={() => void handleRestoreByName(b.filename)}
+                        className="btn-chess-secondary rounded px-2.5 py-1 text-[11px] text-[#f3cf7a] hover:text-white"
+                      >
+                        Восстановить
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </section>
       </div>
     </div>

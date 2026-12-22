@@ -1,15 +1,20 @@
 import { create } from 'zustand';
 import { apiClient, ApiError } from '../api/client';
 import type {
+  BotProfile,
   DifficultyId,
   DifficultyPreset,
   EngineStatus,
   EvaluatePositionResponse,
   GameMode,
   GameState,
+  HintResponse,
+  PlayMode,
   PieceColor,
   PlayerColorChoice,
+  PlayerProfile,
   PromotionRole,
+  TimeControl,
 } from '../types/chess';
 import { pickMoveSound, playChessSound } from '../utils/chessHelpers';
 import { useSettingsStore } from './settingsStore';
@@ -20,17 +25,58 @@ export interface PendingPromotion {
   color: PieceColor;
 }
 
+export interface TimeControlOption {
+  id: string;
+  label_ru: string;
+  category_ru: string;
+  value: TimeControl | null;
+}
+
+export const TIME_CONTROL_PRESETS: TimeControlOption[] = [
+  { id: 'none', label_ru: 'Без часов', category_ru: 'Спокойно', value: null },
+  {
+    id: '10+0',
+    label_ru: '10 мин',
+    category_ru: 'Рапид',
+    value: { initial_seconds: 600, increment_seconds: 0 },
+  },
+  {
+    id: '10+5',
+    label_ru: '10 + 5',
+    category_ru: 'Рапид',
+    value: { initial_seconds: 600, increment_seconds: 5 },
+  },
+  {
+    id: '15+10',
+    label_ru: '15 + 10',
+    category_ru: 'Рапид',
+    value: { initial_seconds: 900, increment_seconds: 10 },
+  },
+  {
+    id: '30+0',
+    label_ru: '30 мин',
+    category_ru: 'Классика',
+    value: { initial_seconds: 1800, increment_seconds: 0 },
+  },
+];
+
 interface GameStoreState {
   game: GameState | null;
   viewedPly: number;
   orientation: PieceColor;
   isSetupOpen: boolean;
+
   setupMode: GameMode;
   setupColor: PlayerColorChoice;
   setupDifficulty: DifficultyId;
+  setupBotId: string;
+  setupPlayMode: PlayMode;
+  setupTimeControlId: string;
   setupFen: string;
 
+  bots: BotProfile[];
   presets: DifficultyPreset[];
+  profile: PlayerProfile | null;
   engineStatus: EngineStatus | null;
   dataDir: string;
 
@@ -43,11 +89,20 @@ interface GameStoreState {
   clearShapesToken: number;
   userShapesCount: number;
 
+  // Двухступенчатая подсказка тренировочного режима (1 — поле фигуры, 2 — стрелка хода)
+  activeHint: HintResponse | null;
+  hintStage: 0 | 1 | 2;
+  isLoadingHint: boolean;
+  dismissedBlunderPly: number | null;
+  isResultModalOpen: boolean;
+  clockSyncedAtMs: number;
+
   showEvalPanel: boolean;
   evaluation: EvaluatePositionResponse | null;
   isEvaluating: boolean;
 
   initializeApp: () => Promise<void>;
+  refreshProfile: () => Promise<void>;
   refreshEngineStatus: () => Promise<void>;
   updateEngineSettings: (payload: {
     custom_path?: string | null;
@@ -58,15 +113,24 @@ interface GameStoreState {
   setSetupMode: (mode: GameMode) => void;
   setSetupColor: (color: PlayerColorChoice) => void;
   setSetupDifficulty: (difficulty: DifficultyId) => void;
+  setSetupBotId: (botId: string) => void;
+  setSetupPlayMode: (playMode: PlayMode) => void;
+  setSetupTimeControlId: (tcId: string) => void;
   setSetupFen: (fen: string) => void;
   openNewGameSetup: () => void;
   closeNewGameSetup: () => void;
 
   startNewGame: () => Promise<boolean>;
   importFenPosition: (fen: string, mode?: GameMode) => Promise<boolean>;
+  openArchiveGame: (archiveId: number) => Promise<boolean>;
   handleBoardMoveAttempt: (orig: string, dest: string) => Promise<void>;
   confirmPromotion: (role: PromotionRole) => Promise<void>;
   cancelPromotion: () => void;
+
+  requestStepHint: () => Promise<void>;
+  dismissBlunderWarning: () => void;
+  reportClockFlag: () => Promise<void>;
+  closeResultModal: () => void;
 
   undoLastMove: () => Promise<void>;
   resignCurrentGame: () => Promise<void>;
@@ -105,6 +169,29 @@ function cancelInFlightEval(): void {
 }
 
 export const useGameStore = create<GameStoreState>((set, get) => {
+  const applyIncomingGameState = (
+    updated: GameState,
+    prevStatus: string | undefined,
+    extra?: Partial<GameStoreState>,
+  ) => {
+    const justFinished = prevStatus === 'active' && updated.status === 'finished';
+    const nextProfile =
+      updated.player_rating_after !== null && get().profile
+        ? { ...get().profile!, bot_rating_elo: updated.player_rating_after }
+        : get().profile;
+
+    set({
+      game: updated,
+      viewedPly: updated.ply_count,
+      clockSyncedAtMs: performance.now(),
+      activeHint: null,
+      hintStage: 0,
+      profile: nextProfile,
+      ...(justFinished ? { isResultModalOpen: true } : {}),
+      ...extra,
+    });
+  };
+
   const triggerEngineIfNeeded = async (stateSnapshot: GameState) => {
     if (!stateSnapshot.awaiting_engine || stateSnapshot.status !== 'active') {
       set({ isEngineThinking: false });
@@ -137,11 +224,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         }
       }
 
-      set({
-        game: updated,
-        viewedPly: updated.ply_count,
-        isEngineThinking: false,
-      });
+      applyIncomingGameState(updated, currentGame.status, { isEngineThinking: false });
 
       if (get().showEvalPanel) {
         void get().evaluateViewedPosition();
@@ -169,12 +252,18 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     viewedPly: 0,
     orientation: 'white',
     isSetupOpen: true,
+
     setupMode: 'vs_computer',
     setupColor: 'white',
     setupDifficulty: 'beginner',
+    setupBotId: 'petya',
+    setupPlayMode: 'training',
+    setupTimeControlId: 'none',
     setupFen: '',
 
+    bots: [],
     presets: [],
+    profile: null,
     engineStatus: null,
     dataDir: '~/.local/share/chesslab',
 
@@ -187,6 +276,13 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     clearShapesToken: 0,
     userShapesCount: 0,
 
+    activeHint: null,
+    hintStage: 0,
+    isLoadingHint: false,
+    dismissedBlunderPly: null,
+    isResultModalOpen: false,
+    clockSyncedAtMs: 0,
+
     showEvalPanel: false,
     evaluation: null,
     isEvaluating: false,
@@ -194,23 +290,33 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     initializeApp: async () => {
       set({ isInitializing: true, errorBanner: null });
       try {
-        const [health, presets, currentGame] = await Promise.all([
+        const [health, presets, bots, profile, currentGame] = await Promise.all([
           apiClient.getHealth(),
           apiClient.getPresets(),
+          apiClient.getBots().catch(() => [] as BotProfile[]),
+          apiClient.getProfile().catch(() => null),
           apiClient.getCurrentGame(),
         ]);
+
+        const defaultBotId = bots[0]?.id ?? 'petya';
 
         if (currentGame) {
           set({
             engineStatus: health.engine,
             dataDir: health.data_dir,
             presets,
+            bots,
+            profile,
             game: currentGame,
             viewedPly: currentGame.ply_count,
             orientation: currentGame.player_color,
             isSetupOpen: false,
             setupMode: currentGame.mode,
             setupDifficulty: currentGame.difficulty,
+            setupBotId: currentGame.bot?.id ?? defaultBotId,
+            setupPlayMode: currentGame.play_mode ?? 'training',
+            clockSyncedAtMs: performance.now(),
+            isResultModalOpen: false,
             isInitializing: false,
           });
           if (currentGame.awaiting_engine && health.engine.available) {
@@ -221,6 +327,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
             engineStatus: health.engine,
             dataDir: health.data_dir,
             presets,
+            bots,
+            profile,
+            setupBotId: defaultBotId,
             setupMode: health.engine.available ? 'vs_computer' : 'free_play',
             isSetupOpen: true,
             isInitializing: false,
@@ -232,6 +341,15 @@ export const useGameStore = create<GameStoreState>((set, get) => {
             ? err.message
             : 'Не удалось подключиться к локальному серверу ChessLab (127.0.0.1).';
         set({ isInitializing: false, errorBanner: message });
+      }
+    },
+
+    refreshProfile: async () => {
+      try {
+        const profile = await apiClient.getProfile();
+        set({ profile });
+      } catch {
+        // ignore
       }
     },
 
@@ -261,10 +379,18 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     setSetupMode: (setupMode) => set({ setupMode }),
     setSetupColor: (setupColor) => set({ setupColor }),
     setSetupDifficulty: (setupDifficulty) => set({ setupDifficulty }),
+    setSetupBotId: (setupBotId) => set({ setupBotId }),
+    setSetupPlayMode: (setupPlayMode) => set({ setupPlayMode }),
+    setSetupTimeControlId: (setupTimeControlId) => set({ setupTimeControlId }),
     setSetupFen: (setupFen) => set({ setupFen }),
 
     openNewGameSetup: () => {
-      set({ isSetupOpen: true, pendingPromotion: null, errorBanner: null });
+      set({
+        isSetupOpen: true,
+        isResultModalOpen: false,
+        pendingPromotion: null,
+        errorBanner: null,
+      });
     },
 
     closeNewGameSetup: () => {
@@ -276,14 +402,32 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     startNewGame: async () => {
       cancelInFlightEngine();
       cancelInFlightEval();
-      const { setupMode, setupColor, setupDifficulty, setupFen } = get();
-      set({ errorBanner: null, pendingPromotion: null, isEngineThinking: false });
+      const {
+        setupMode,
+        setupColor,
+        setupDifficulty,
+        setupBotId,
+        setupPlayMode,
+        setupTimeControlId,
+        setupFen,
+      } = get();
+      const tcOption = TIME_CONTROL_PRESETS.find((t) => t.id === setupTimeControlId);
+
+      set({
+        errorBanner: null,
+        pendingPromotion: null,
+        isEngineThinking: false,
+        isResultModalOpen: false,
+      });
 
       try {
         const created = await apiClient.createGame({
           mode: setupMode,
           color: setupColor,
           difficulty: setupDifficulty,
+          bot_id: setupMode === 'vs_computer' ? setupBotId : null,
+          play_mode: setupMode === 'vs_computer' ? setupPlayMode : 'training',
+          time_control: tcOption?.value ?? null,
           initial_fen: setupFen.trim() || null,
         });
 
@@ -292,6 +436,11 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           viewedPly: created.ply_count,
           orientation: created.player_color,
           isSetupOpen: false,
+          isResultModalOpen: false,
+          activeHint: null,
+          hintStage: 0,
+          dismissedBlunderPly: null,
+          clockSyncedAtMs: performance.now(),
           evaluation: null,
           showEvalPanel: created.mode === 'free_play' ? s.showEvalPanel : false,
           clearShapesToken: s.clearShapesToken + 1,
@@ -332,9 +481,13 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         set((s) => ({
           game: imported,
           viewedPly: imported.ply_count,
-          orientation:
-            targetMode === 'free_play' ? imported.turn : imported.player_color,
+          orientation: targetMode === 'free_play' ? imported.turn : imported.player_color,
           isSetupOpen: false,
+          isResultModalOpen: false,
+          activeHint: null,
+          hintStage: 0,
+          dismissedBlunderPly: null,
+          clockSyncedAtMs: performance.now(),
           setupFen: '',
           evaluation: null,
           clearShapesToken: s.clearShapesToken + 1,
@@ -349,6 +502,34 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         return true;
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Некорректная строка FEN.';
+        set({ errorBanner: message });
+        return false;
+      }
+    },
+
+    openArchiveGame: async (archiveId) => {
+      cancelInFlightEngine();
+      cancelInFlightEval();
+      set({ errorBanner: null, pendingPromotion: null, isEngineThinking: false });
+      try {
+        const loaded = await apiClient.openArchiveGameOnBoard(archiveId);
+        set((s) => ({
+          game: loaded,
+          viewedPly: loaded.ply_count,
+          orientation: loaded.player_color,
+          isSetupOpen: false,
+          isResultModalOpen: false,
+          activeHint: null,
+          hintStage: 0,
+          dismissedBlunderPly: null,
+          clockSyncedAtMs: performance.now(),
+          evaluation: null,
+          clearShapesToken: s.clearShapesToken + 1,
+          userShapesCount: 0,
+        }));
+        return true;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Не удалось открыть партию из архива.';
         set({ errorBanner: message });
         return false;
       }
@@ -387,11 +568,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           playChessSound(pickMoveSound(lastMove, updated.status === 'finished'), soundEnabled);
         }
 
-        set({
-          game: updated,
-          viewedPly: updated.ply_count,
-          isSubmittingMove: false,
-        });
+        applyIncomingGameState(updated, game.status, { isSubmittingMove: false });
 
         if (updated.awaiting_engine) {
           void triggerEngineIfNeeded(updated);
@@ -421,11 +598,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           playChessSound(pickMoveSound(lastMove, updated.status === 'finished'), soundEnabled);
         }
 
-        set({
-          game: updated,
-          viewedPly: updated.ply_count,
-          isSubmittingMove: false,
-        });
+        applyIncomingGameState(updated, game.status, { isSubmittingMove: false });
 
         if (updated.awaiting_engine) {
           void triggerEngineIfNeeded(updated);
@@ -442,18 +615,81 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       set({ pendingPromotion: null });
     },
 
+    requestStepHint: async () => {
+      const { game, activeHint, hintStage, isLoadingHint, viewedPly } = get();
+      if (!game || game.status !== 'active' || game.play_mode === 'rated' || isLoadingHint) {
+        return;
+      }
+      if (viewedPly !== game.ply_count) {
+        set({ viewedPly: game.ply_count });
+      }
+
+      // 2-е нажатие по уже полученной подсказке раскрывает полный ход стрелкой без нового запроса
+      if (activeHint && hintStage === 1) {
+        set({ hintStage: 2 });
+        return;
+      }
+
+      set({ isLoadingHint: true, errorBanner: null });
+      try {
+        const hint = await apiClient.requestHint(game.game_id);
+        set((s) => ({
+          activeHint: hint,
+          hintStage: 1,
+          isLoadingHint: false,
+          game: s.game ? { ...s.game, hints_used: hint.hints_used } : null,
+        }));
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Не удалось получить подсказку.';
+        set({ isLoadingHint: false, errorBanner: message });
+      }
+    },
+
+    dismissBlunderWarning: () => {
+      const ply = get().game?.ply_count ?? null;
+      set({ dismissedBlunderPly: ply });
+    },
+
+    reportClockFlag: async () => {
+      const { game } = get();
+      if (!game || game.status !== 'active' || !game.clock?.running) return;
+      try {
+        const updated = await apiClient.claimFlag(game.game_id);
+        if (updated.status === 'finished') {
+          cancelInFlightEngine();
+          playChessSound('gameEnd', useSettingsStore.getState().soundEnabled);
+          applyIncomingGameState(updated, 'active', { isEngineThinking: false });
+        } else {
+          set({ game: updated, clockSyncedAtMs: performance.now() });
+        }
+      } catch {
+        // ignore transient flag race
+      }
+    },
+
+    closeResultModal: () => set({ isResultModalOpen: false }),
+
     undoLastMove: async () => {
       const { game } = get();
       if (!game || !game.can_undo) return;
 
       cancelInFlightEngine();
-      set({ isEngineThinking: false, pendingPromotion: null, errorBanner: null });
+      set({
+        isEngineThinking: false,
+        pendingPromotion: null,
+        errorBanner: null,
+        isResultModalOpen: false,
+      });
 
       try {
         const updated = await apiClient.undoMove(game.game_id);
         set({
           game: updated,
           viewedPly: updated.ply_count,
+          clockSyncedAtMs: performance.now(),
+          activeHint: null,
+          hintStage: 0,
+          dismissedBlunderPly: null,
         });
         playChessSound('move', useSettingsStore.getState().soundEnabled);
         if (get().showEvalPanel) {
@@ -474,10 +710,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
       try {
         const updated = await apiClient.resignGame(game.game_id);
-        set({
-          game: updated,
-          viewedPly: updated.ply_count,
-        });
+        applyIncomingGameState(updated, 'active');
         playChessSound('gameEnd', useSettingsStore.getState().soundEnabled);
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Не удалось завершить партию.';
@@ -491,7 +724,12 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
       cancelInFlightEngine();
       cancelInFlightEval();
-      set({ isEngineThinking: false, pendingPromotion: null, errorBanner: null });
+      set({
+        isEngineThinking: false,
+        pendingPromotion: null,
+        errorBanner: null,
+        isResultModalOpen: false,
+      });
 
       try {
         const created = await apiClient.rematchGame(game.game_id);
@@ -500,6 +738,11 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           viewedPly: created.ply_count,
           orientation: created.player_color,
           isSetupOpen: false,
+          isResultModalOpen: false,
+          activeHint: null,
+          hintStage: 0,
+          dismissedBlunderPly: null,
+          clockSyncedAtMs: performance.now(),
           evaluation: null,
           clearShapesToken: s.clearShapesToken + 1,
           userShapesCount: 0,
@@ -563,7 +806,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       activeEvalAbort = controller;
 
       const targetFen =
-        viewedPly === 0 ? game.initial_fen : game.moves[viewedPly - 1]?.fen_after ?? game.fen;
+        viewedPly === 0 ? game.initial_fen : (game.moves[viewedPly - 1]?.fen_after ?? game.fen);
 
       set({ isEvaluating: true });
       try {

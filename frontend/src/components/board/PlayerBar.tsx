@@ -1,14 +1,17 @@
 import { Cpu, User } from 'lucide-react';
 import type { PieceColor } from '../../types/chess';
 import { pieceSymbolToAsset, pieceSymbolToRuName } from '../../utils/chessHelpers';
+import { ChessClockBadge } from './ChessClockBadge';
 
 interface PlayerBarProps {
   name: string;
   subtitle?: string;
+  ratingBadge?: string;
   color: PieceColor;
   isBot: boolean;
   isActiveTurn: boolean;
   isThinking?: boolean;
+  hasClock?: boolean;
   capturedPieces: string[];
   materialAdvantage: number;
 }
@@ -16,16 +19,18 @@ interface PlayerBarProps {
 export function PlayerBar({
   name,
   subtitle,
+  ratingBadge,
   color,
   isBot,
   isActiveTurn,
   isThinking = false,
+  hasClock = false,
   capturedPieces,
   materialAdvantage,
 }: PlayerBarProps) {
   return (
     <div
-      className={`flex min-h-[46px] w-full items-center justify-between rounded-md border px-3 py-1.5 transition-colors ${
+      className={`flex min-h-[48px] w-full items-center justify-between gap-2 rounded-md border px-3 py-1.5 transition-colors ${
         isActiveTurn
           ? 'border-[var(--border-strong)] bg-[var(--bg-panel)]'
           : 'border-transparent bg-[var(--bg-panel)]/75'
@@ -44,10 +49,15 @@ export function PlayerBar({
         </div>
 
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <span className="truncate text-sm font-semibold text-[var(--text-primary)]">
               {name}
             </span>
+            {ratingBadge && (
+              <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#9bd45a] tabular-nums">
+                {ratingBadge}
+              </span>
+            )}
             {subtitle && (
               <span className="hidden rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] sm:inline-block">
                 {subtitle}
@@ -59,7 +69,7 @@ export function PlayerBar({
                 data-testid="engine-thinking-badge"
               >
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#8bc947]" />
-                Компьютер думает…
+                Думает…
               </span>
             )}
           </div>
@@ -92,11 +102,14 @@ export function PlayerBar({
         </div>
       </div>
 
-      {isActiveTurn && !isThinking && (
-        <span className="shrink-0 rounded bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
-          Ваш ход
-        </span>
-      )}
+      <div className="flex shrink-0 items-center gap-2">
+        {!hasClock && isActiveTurn && !isThinking && (
+          <span className="shrink-0 rounded bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
+            Очередь хода
+          </span>
+        )}
+        {hasClock && <ChessClockBadge side={color} />}
+      </div>
     </div>
   );
 }

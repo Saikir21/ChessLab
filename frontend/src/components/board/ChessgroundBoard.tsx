@@ -60,8 +60,10 @@ export function ChessgroundBoard({
   const onMoveRef = useRef(onMoveAttempt);
   const onShapesRef = useRef(onUserShapesChange);
 
-  onMoveRef.current = onMoveAttempt;
-  onShapesRef.current = onUserShapesChange;
+  useEffect(() => {
+    onMoveRef.current = onMoveAttempt;
+    onShapesRef.current = onUserShapesChange;
+  }, [onMoveAttempt, onUserShapesChange]);
 
   const destsMap = useMemo(() => recordToDestsMap(legalDests), [legalDests]);
 

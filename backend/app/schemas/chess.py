@@ -11,6 +11,49 @@ PlayerColorChoice = Literal["white", "black", "random"]
 PieceColor = Literal["white", "black"]
 DifficultyId = Literal["beginner", "amateur", "club", "strong", "maximum"]
 GameStatus = Literal["active", "finished"]
+PlayMode = Literal["training", "rated"]
+BotStyle = Literal["cautious", "positional", "aggressive", "balanced"]
+
+
+class BotProfileSchema(BaseModel):
+    id: str
+    name_ru: str
+    style: BotStyle
+    style_ru: str
+    level: int
+    strength_ru: str
+    description_ru: str
+
+
+class TimeControlSchema(BaseModel):
+    initial_seconds: int = Field(default=0, ge=0, le=3 * 3600)
+    increment_seconds: int = Field(default=0, ge=0, le=180)
+
+
+class ClockStateSchema(BaseModel):
+    initial_ms: int
+    increment_ms: int
+    white_ms: int
+    black_ms: int
+    running: PieceColor | None = None
+
+
+class BlunderWarningSchema(BaseModel):
+    move_san: str
+    severity: Literal["mate", "material"]
+    message_ru: str
+    threat_uci: str | None = None
+    squares: list[str] = Field(default_factory=list)
+
+
+class HintSchema(BaseModel):
+    uci: str
+    from_square: str
+    to_square: str
+    san_ru: str
+    explanation_ru: str
+    source: Literal["engine", "heuristic"]
+    hints_used: int
 
 
 class DifficultyPresetSchema(BaseModel):
@@ -91,6 +134,18 @@ class GameStateSchema(BaseModel):
     awaiting_engine: bool = False
     can_undo: bool = False
     draw_warning_ru: str | None = None
+    play_mode: PlayMode = "training"
+    bot: BotProfileSchema | None = None
+    time_control: TimeControlSchema | None = None
+    clock: ClockStateSchema | None = None
+    blunder_warning: BlunderWarningSchema | None = None
+    hints_used: int = 0
+    takebacks_used: int = 0
+    rating_delta: int | None = None
+    player_rating_after: int | None = None
+    eco_code: str | None = None
+    opening_name_ru: str | None = None
+    archive_game_id: int | None = None
 
 
 class CreateGameRequest(BaseModel):
@@ -98,6 +153,9 @@ class CreateGameRequest(BaseModel):
     color: PlayerColorChoice = "white"
     difficulty: DifficultyId = "beginner"
     initial_fen: str | None = None
+    bot_id: str | None = None
+    play_mode: PlayMode = "training"
+    time_control: TimeControlSchema | None = None
 
 
 class MakeMoveRequest(BaseModel):

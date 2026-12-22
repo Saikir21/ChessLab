@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import AsyncIterator
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -12,9 +12,14 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.v1.router import api_router
-from app.config import AppSettings, settings as default_settings
+from app.config import AppSettings
+from app.config import settings as default_settings
+from app.db.session import DatabaseManager
+from app.domains.archive.service import ArchiveService
+from app.domains.backup.service import BackupService
 from app.domains.engine.manager import StockfishManager
 from app.domains.game.manager import GameSessionManager
+from app.domains.profile_stats.service import ProfileStatsService
 
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
@@ -25,21 +30,44 @@ def create_app(custom_settings: AppSettings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        db_mgr = DatabaseManager(cfg.data_dir)
+        db_mgr.initialize()
+
+        stats_svc = ProfileStatsService(db_mgr)
+        archive_svc = ArchiveService(db_mgr)
+
         engine_mgr = StockfishManager(cfg)
         await engine_mgr.initialize()
-        game_mgr = GameSessionManager(data_dir=cfg.data_dir, engine_manager=engine_mgr)
+
+        game_mgr = GameSessionManager(
+            data_dir=cfg.data_dir,
+            engine_manager=engine_mgr,
+            db=db_mgr,
+            stats_service=stats_svc,
+        )
+        backup_svc = BackupService(
+            db=db_mgr,
+            archive_svc=archive_svc,
+            stats_svc=stats_svc,
+            on_after_restore=game_mgr.reload_from_db,
+        )
 
         app.state.settings = cfg
+        app.state.db_manager = db_mgr
+        app.state.stats_service = stats_svc
+        app.state.archive_service = archive_svc
+        app.state.backup_service = backup_svc
         app.state.engine_manager = engine_mgr
         app.state.game_manager = game_mgr
         try:
             yield
         finally:
             await engine_mgr.aclose()
+            db_mgr.close()
 
     app = FastAPI(
         title="ChessLab Local API",
-        version="0.2.0",
+        version="0.4.0",
         docs_url="/api/docs",
         redoc_url=None,
         lifespan=lifespan,
@@ -50,7 +78,7 @@ def create_app(custom_settings: AppSettings | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origin_regex=r"^http://(127\.0\.0\.1|localhost)(:\d+)?$",
         allow_credentials=False,
-        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["*"],
     )
 
