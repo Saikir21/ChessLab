@@ -89,9 +89,10 @@ erDiagram
 ### 3.2. Партии, ходы и компьютерный анализ
 
 #### `games`
-Архив всех сыгранных против компьютера, незавершённых и импортированных партий.
+Архив всех сыгранных против компьютера, незавершённых и импортированных (PGN и Chess.com API профиля `Sainkir`) партий.
 - `id` (`INTEGER PRIMARY KEY AUTOINCREMENT`).
-- `source` (`TEXT NOT NULL`) — `'bot_match'` | `'opening_sparring'` | `'pgn_import'` | `'custom_position'`.
+- `source` (`TEXT NOT NULL`) — `'bot_match'` | `'opening_sparring'` | `'chesscom_import'` | `'pgn_import'` | `'custom_position'`.
+- `external_game_url` (`TEXT UNIQUE NULL`) — уникальный URL/идентификатор партии из публичного архива Chess.com для идемпотентной синхронизации без дублей.
 - `status` (`TEXT NOT NULL`) — `'in_progress'` | `'completed'` | `'aborted'`.
 - `player_color` (`TEXT NOT NULL`) — `'white'` | `'black'` | `'both'` (для импортированных партий разбора).
 - `opponent_name` (`TEXT NOT NULL`) — имя/профиль бота (например, `'Бот Новичок (450)'`) или имя соперника из PGN.

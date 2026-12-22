@@ -1,0 +1,238 @@
+@import "tailwindcss";
+@import "@lichess-org/chessground/assets/chessground.base.css";
+@import "@lichess-org/chessground/assets/chessground.cburnett.css";
+
+:root {
+  /* Тёплая тёмно-графитовая палитра в духе профессиональных шахматных платформ */
+  --bg-sidebar: #181715;
+  --bg-app: #22201d;
+  --bg-panel: #2b2926;
+  --bg-elevated: #34322e;
+  --bg-hover: #3d3a35;
+  --bg-active-ply: #4a463f;
+
+  --border-subtle: #3a3733;
+  --border-strong: #4b4741;
+
+  --text-primary: #f2f0ec;
+  --text-secondary: #aba69d;
+  --text-muted: #78736b;
+
+  /* Спокойный классический зелёный акцент без неона */
+  --accent-green: #6fa632;
+  --accent-green-hover: #7eb83c;
+  --accent-green-border: #517b22;
+  --accent-green-soft: rgba(111, 166, 50, 0.16);
+
+  /* Зелёно-бежевая шахматная доска */
+  --board-light: #ebecd0;
+  --board-dark: #739552;
+  --board-frame: #1b1917;
+
+  --danger: #d64d47;
+  --danger-soft: rgba(214, 77, 71, 0.16);
+  --warning: #dba628;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-app);
+  color: var(--text-primary);
+  font-family:
+    "Inter",
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    "Noto Sans",
+    Ubuntu,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Тактильная главная зелёная кнопка (ChessLab Primary CTA) */
+.btn-chess-primary {
+  background-color: var(--accent-green);
+  color: #ffffff;
+  font-weight: 600;
+  border-bottom: 3px solid var(--accent-green-border);
+  transition:
+    background-color 140ms ease,
+    transform 80ms ease;
+}
+
+.btn-chess-primary:hover:not(:disabled) {
+  background-color: var(--accent-green-hover);
+}
+
+.btn-chess-primary:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.btn-chess-primary:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+/* Вторичная графитовая кнопка управления */
+.btn-chess-secondary {
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  transition:
+    background-color 130ms ease,
+    border-color 130ms ease;
+}
+
+.btn-chess-secondary:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.btn-chess-secondary:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Стилизация полос прокрутки для списка ходов и панелей */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #43403b;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #55514b;
+}
+
+/* =========================================================================
+   Тема шахматной доски Chessground (Зелёно-бежевая классика #ebecd0 / #739552)
+   ========================================================================= */
+
+.chesslab-board-shell .cg-wrap {
+  width: 100%;
+  height: 100%;
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+}
+
+/* Векторная 8x8 сетка полей без субпиксельных швов: светлые #ebecd0, тёмные #739552 */
+.chesslab-board-shell cg-board {
+  background-color: #ebecd0;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'><rect width='8' height='8' fill='%23ebecd0'/><path fill='%23739552' d='M1 0h1v1H1zM3 0h1v1H3zM5 0h1v1H5zM7 0h1v1H7zM0 1h1v1H0zM2 1h1v1H2zM4 1h1v1H4zM6 1h1v1H6zM1 2h1v1H1zM3 2h1v1H3zM5 2h1v1H5zM7 2h1v1H7zM0 3h1v1H0zM2 3h1v1H2zM4 3h1v1H4zM6 3h1v1H6zM1 4h1v1H1zM3 4h1v1H3zM5 4h1v1H5zM7 4h1v1H7zM0 5h1v1H0zM2 5h1v1H2zM4 5h1v1H4zM6 5h1v1H6zM1 6h1v1H1zM3 6h1v1H3zM5 6h1v1H5zM7 6h1v1H7zM0 7h1v1H0zM2 7h1v1H2zM4 7h1v1H4zM6 7h1v1H6z'/></svg>");
+}
+
+/* Выделенная фигура и подсветка последнего хода (тёплый жёлто-оливковый тон) */
+.chesslab-board-shell cg-board square.last-move {
+  background-color: rgba(245, 246, 130, 0.52);
+}
+
+.chesslab-board-shell cg-board square.selected {
+  background-color: rgba(245, 246, 130, 0.72);
+}
+
+/* Индикаторы допустимых ходов: точка на пустом поле и кольцо на поле взятия */
+.chesslab-board-shell cg-board square.move-dest {
+  background: radial-gradient(
+    rgba(20, 24, 18, 0.24) 20%,
+    rgba(20, 24, 18, 0) 21%
+  );
+}
+
+.chesslab-board-shell cg-board square.oc.move-dest {
+  background: radial-gradient(
+    transparent 0%,
+    transparent 77%,
+    rgba(20, 24, 18, 0.28) 78%,
+    rgba(20, 24, 18, 0.28) 98%,
+    transparent 99%
+  );
+}
+
+.chesslab-board-shell cg-board square.move-dest:hover {
+  background-color: rgba(245, 246, 130, 0.34);
+}
+
+/* Подсветка короля под шахом */
+.chesslab-board-shell cg-board square.check {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(235, 38, 38, 0.95) 0%,
+    rgba(215, 28, 28, 0.82) 34%,
+    rgba(165, 12, 12, 0) 88%
+  );
+}
+
+/* Чёткие координаты внутри крайних клеток (как в современных шахматных клиентах) */
+.chesslab-board-shell .cg-wrap coords {
+  opacity: 0.95;
+  font-weight: 700;
+  font-size: clamp(10px, 1.4vh, 12.5px);
+  user-select: none;
+}
+
+.chesslab-board-shell .cg-wrap coords.ranks {
+  top: 0;
+  left: 3.5px;
+  width: 14px;
+  height: 100%;
+}
+
+.chesslab-board-shell .cg-wrap coords.ranks coord {
+  transform: none;
+  padding-top: 2.5px;
+}
+
+.chesslab-board-shell .cg-wrap coords.files {
+  bottom: 1.5px;
+  left: 0;
+  width: 100%;
+  height: 15px;
+  text-transform: lowercase;
+  text-align: right;
+}
+
+.chesslab-board-shell .cg-wrap coords.files coord {
+  padding-right: 3.5px;
+}
+
+/* Контрастное чередование цветов координат на светлых и тёмных полях */
+.chesslab-board-shell .cg-wrap coords.ranks:not(.black) coord:nth-child(odd),
+.chesslab-board-shell .cg-wrap coords.files:not(.black) coord:nth-child(odd),
+.chesslab-board-shell .cg-wrap coords.ranks.black coord:nth-child(even),
+.chesslab-board-shell .cg-wrap coords.files.black coord:nth-child(even) {
+  color: #ebecd0;
+}
+
+.chesslab-board-shell .cg-wrap coords.ranks:not(.black) coord:nth-child(even),
+.chesslab-board-shell .cg-wrap coords.files:not(.black) coord:nth-child(even),
+.chesslab-board-shell .cg-wrap coords.ranks.black coord:nth-child(odd),
+.chesslab-board-shell .cg-wrap coords.files.black coord:nth-child(odd) {
+  color: #739552;
+}
+
+/* Более насыщенная видимость пользовательских стрелок и выделений полей */
+.chesslab-board-shell .cg-wrap .cg-shapes {
+  opacity: 0.78;
+}
