@@ -236,11 +236,11 @@ def detect_game_termination(board: chess.Board) -> tuple[GameResultSchema | None
     Возвращает (результат_если_завершена, предупреждение_о_приближении_ничьей).
     В соответствии с эргономикой современных платформ (Chess.com):
     - мат, пат, недостаток материала, 75 ходов, 5-кратное повторение завершают партию безусловно;
-    - 3-кратное повторение позиции и правило 50 ходов фиксируют ничью автоматически.
+    - 3-кратное повторение и правило 50 ходов дают право заявить ничью (claim_draw), но не завершают партию.
     """
     # Сначала проверяем безусловные правила ФИДЕ (75 ходов и 5-кратное повторение)
-    strict_outcome = board.outcome(claim_draw=False)
-    outcome = strict_outcome or board.outcome(claim_draw=True)
+    # 50 ходов и троекратное повторение НЕ завершают партию автоматически — ничью нужно заявить
+    outcome = board.outcome(claim_draw=False)
 
     if outcome is not None:
         term = outcome.termination
@@ -294,7 +294,11 @@ def detect_game_termination(board: chess.Board) -> tuple[GameResultSchema | None
         )
 
     warning_ru: str | None = None
-    if board.halfmove_clock >= 80:
+    if board.can_claim_fifty_moves():
+        warning_ru = "Правило 50 ходов: можно заявить ничью."
+    elif board.can_claim_threefold_repetition():
+        warning_ru = "Троекратное повторение: можно заявить ничью."
+    elif board.halfmove_clock >= 80:
         moves_left = max(0, (100 - board.halfmove_clock + 1) // 2)
         warning_ru = f"До ничьей по правилу 50 ходов осталось {moves_left} х."
     elif board.is_repetition(2):

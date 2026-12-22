@@ -31,6 +31,7 @@ from app.domains.chess_rules.service import (
     resolve_user_move,
     validate_fen_string,
 )
+from app.domains.archive.store import GameArchive
 from app.domains.engine.manager import DIFFICULTY_TITLES_RU, StockfishManager
 from app.schemas.chess import (
     CreateGameRequest,
@@ -66,36 +67,37 @@ class GameSessionManager:
 
     MIN_BOT_PACE_SECONDS = 0.24
 
-    def __init__(self, data_dir: Path, engine_manager: StockfishManager) -> None:
+    def __init__(
+        self, data_dir: Path, engine_manager: StockfishManager, archive: GameArchive
+    ) -> None:
         self._data_dir = data_dir
-        self._state_file = data_dir / "current_game.json"
+        self._legacy_file = data_dir / "current_game.json"
         self._engine = engine_manager
+        self._archive = archive
         self._sessions: dict[str, GameSession] = {}
         self._current_game_id: str | None = None
         self._load_persisted_session()
 
-    def _load_persisted_session(self) -> None:
-        if not self._state_file.exists():
-            return
+    @staticmethod
+    def _session_from_raw(raw: dict[str, Any]) -> GameSession | None:
         try:
-            raw = json.loads(self._state_file.read_text(encoding="utf-8"))
             valid, norm_fen, _ = validate_fen_string(raw.get("initial_fen", chess.STARTING_FEN))
             if not valid or not norm_fen:
-                return
+                return None
             board = chess.Board(norm_fen)
             uci_moves: list[str] = []
             for uci in raw.get("uci_moves", []):
                 mv = chess.Move.from_uci(uci)
                 if mv not in board.legal_moves:
-                    return
+                    return None
                 board.push(mv)
                 uci_moves.append(uci)
-
-            manual_res = None
-            if raw.get("manual_result"):
-                manual_res = GameResultSchema.model_validate(raw["manual_result"])
-
-            session = GameSession(
+            manual_res = (
+                GameResultSchema.model_validate(raw["manual_result"])
+                if raw.get("manual_result")
+                else None
+            )
+            return GameSession(
                 game_id=str(raw.get("game_id") or uuid.uuid4().hex[:12]),
                 mode=raw.get("mode", "vs_computer"),
                 player_color=raw.get("player_color", "white"),
@@ -106,14 +108,28 @@ class GameSessionManager:
                 manual_result=manual_res,
                 version=int(raw.get("version", 1)),
             )
-            self._sessions[session.game_id] = session
-            self._current_game_id = session.game_id
         except Exception:
-            # Повреждённый временный файл не должен мешать запуску приложения
+            return None
+
+    def _load_persisted_session(self) -> None:
+        raw = self._archive.current_payload()
+        if raw is None and self._legacy_file.exists():
+            # Миграция старого current_game.json в SQLite
+            try:
+                raw = json.loads(self._legacy_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                raw = None
+        session = self._session_from_raw(raw) if raw else None
+        if session is None:
             return
+        self._sessions[session.game_id] = session
+        self._current_game_id = session.game_id
+        if self._legacy_file.exists():
+            self._persist_session(session)
+            self._legacy_file.rename(self._legacy_file.with_suffix(".json.migrated"))
 
     def _persist_session(self, session: GameSession) -> None:
-        self._data_dir.mkdir(parents=True, exist_ok=True)
+        state = self._serialize(session)
         payload = {
             "game_id": session.game_id,
             "mode": session.mode,
@@ -127,9 +143,73 @@ class GameSessionManager:
             ),
             "version": session.version,
         }
-        tmp = self._state_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(self._state_file)
+        white = "Игрок" if state.mode == "vs_computer" and session.player_color == "white" else None
+        white = white or (state.opponent_name_ru if state.mode == "vs_computer" else "Белые")
+        black = "Игрок" if state.mode == "vs_computer" and session.player_color == "black" else None
+        black = black or (state.opponent_name_ru if state.mode == "vs_computer" else "Чёрные")
+        self._archive.upsert(
+            game_id=session.game_id,
+            source="played",
+            mode=session.mode,
+            player_color=session.player_color,
+            difficulty=session.difficulty,
+            status=session.status,
+            result_pgn=state.result.result_pgn if state.result else "*",
+            reason_ru=state.result.reason_ru if state.result else None,
+            white=white,
+            black=black,
+            ply_count=state.ply_count,
+            initial_fen=session.initial_fen,
+            payload=payload,
+            pgn=state.pgn,
+            is_current=True,
+        )
+
+    def resume_game(self, game_id: str) -> GameStateSchema:
+        row = self._archive.get(game_id)
+        if row is None or row["source"] != "played":
+            raise KeyError(f"Партия '{game_id}' не найдена.")
+        session = self._session_from_raw(json.loads(row["payload"]))
+        if session is None:
+            raise ValueError("Партию невозможно восстановить.")
+        if self._current_game_id:
+            self._cancel_session_engine(self._sessions.get(self._current_game_id))
+        self._sessions[session.game_id] = session
+        self._current_game_id = session.game_id
+        self._archive.set_current(session.game_id)
+        return self._serialize(session)
+
+    def forget(self, game_id: str) -> None:
+        session = self._sessions.pop(game_id, None)
+        self._cancel_session_engine(session)
+        if self._current_game_id == game_id:
+            self._current_game_id = None
+
+    def claim_draw(self, game_id: str) -> GameStateSchema:
+        session = self._require_session(game_id)
+        if session.status != "active":
+            return self._serialize(session)
+        board = self._rebuild_board(session)
+        if not board.can_claim_draw():
+            raise ValueError("Сейчас заявить ничью нельзя.")
+        reason = (
+            "Ничья по правилу 50 ходов (заявлена)"
+            if board.can_claim_fifty_moves()
+            else "Ничья по троекратному повторению (заявлена)"
+        )
+        self._cancel_session_engine(session)
+        session.status = "finished"
+        session.manual_result = GameResultSchema(
+            result_pgn="1/2-1/2",
+            winner=None,
+            reason_code="draw_claimed",
+            reason_ru=reason,
+            title_ru="Ничья",
+        )
+        session.version += 1
+        state = self._serialize(session)
+        self._persist_session(session)
+        return state
 
     def _cancel_session_engine(self, session: GameSession | None) -> None:
         if session is None:
@@ -464,4 +544,5 @@ class GameSessionManager:
             awaiting_engine=awaiting_engine,
             can_undo=can_undo,
             draw_warning_ru=draw_warning,
+            can_claim_draw=session.status == "active" and board.can_claim_draw(),
         )

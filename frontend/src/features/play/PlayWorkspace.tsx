@@ -1,5 +1,5 @@
 import { AlertCircle, X } from 'lucide-react';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import type { DrawShape } from '@lichess-org/chessground/draw';
 import type * as cg from '@lichess-org/chessground/types';
 import { ChessgroundBoard } from '../../components/board/ChessgroundBoard';
@@ -34,6 +34,11 @@ export function PlayWorkspace({ onOpenSettings }: { onOpenSettings: () => void }
   const cancelPromotion = useGameStore((s) => s.cancelPromotion);
   const setUserShapesCount = useGameStore((s) => s.setUserShapesCount);
   const clearError = useGameStore((s) => s.clearError);
+  const syncWithServer = useGameStore((s) => s.syncWithServer);
+
+  useEffect(() => {
+    void syncWithServer();
+  }, [syncWithServer]);
 
   const animationsEnabled = useSettingsStore((s) => s.animationsEnabled);
   const animationSpeed = useSettingsStore((s) => s.animationSpeed);

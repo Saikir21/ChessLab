@@ -85,6 +85,7 @@ export interface GameState {
   awaiting_engine: boolean;
   can_undo: boolean;
   draw_warning_ru: string | null;
+  can_claim_draw: boolean;
 }
 
 export interface EngineStatus {
@@ -129,4 +130,37 @@ export interface SystemHealthResponse {
     configured: boolean;
     status_ru: string;
   };
+}
+
+export interface ArchiveItem {
+  game_id: string;
+  source: 'played' | 'imported';
+  created_at: string;
+  updated_at: string;
+  mode: string;
+  player_color: PieceColor;
+  difficulty: string;
+  status: string;
+  result_pgn: string;
+  reason_ru: string | null;
+  white: string;
+  black: string;
+  ply_count: number;
+}
+
+export interface ArchiveDetail extends ArchiveItem {
+  initial_fen: string;
+  moves: MoveRecord[];
+  pgn: string;
+}
+
+export interface StatsResponse {
+  total_games: number;
+  finished_games: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  unfinished: number;
+  avg_plies: number;
+  by_difficulty: Record<string, { wins: number; draws: number; losses: number }>;
 }

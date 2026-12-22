@@ -74,6 +74,7 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
   const importFenPosition = useGameStore((s) => s.importFenPosition);
   const undoLastMove = useGameStore((s) => s.undoLastMove);
   const resignCurrentGame = useGameStore((s) => s.resignCurrentGame);
+  const claimDraw = useGameStore((s) => s.claimDraw);
   const rematchCurrentGame = useGameStore((s) => s.rematchCurrentGame);
   const flipBoard = useGameStore((s) => s.flipBoard);
   const clearUserShapes = useGameStore((s) => s.clearUserShapes);
@@ -696,6 +697,16 @@ export function RightControlPanel({ onOpenSettings }: { onOpenSettings: () => vo
           </div>
         )}
 
+        {game.status === 'active' && game.can_claim_draw && (
+          <button
+            type="button"
+            onClick={() => void claimDraw()}
+            className="btn-chess-secondary mb-1.5 w-full rounded py-2 text-xs font-medium"
+            data-testid="claim-draw-btn"
+          >
+            Заявить ничью
+          </button>
+        )}
         <div className="grid grid-cols-2 gap-1.5">
           {game.status === 'active' ? (
             <button
