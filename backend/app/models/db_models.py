@@ -153,3 +153,20 @@ class GameMoveModel(Base):
     tactical_motifs_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
 
     game: Mapped[GameModel] = relationship("GameModel", back_populates="moves")
+
+
+class OpeningProgressModel(Base):
+    """Прогресс изучения каждого дебюта в тренажёре (opening_progress)."""
+
+    __tablename__ = "opening_progress"
+
+    opening_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    completed_plies: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    is_completed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )

@@ -144,7 +144,7 @@ class TestStage4DatabaseArchiveChessComAndBackup:
         health = db.check_health()
         assert health["journal_mode"] == "wal"
         assert health["foreign_keys"] is True
-        assert health["revision"] == "0001_stage4_initial"
+        assert health["revision"] == "0002_openings_progress"
         assert health["player_rating"] == 450
         db.close()
 

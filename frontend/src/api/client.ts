@@ -5,6 +5,7 @@ import type {
   BackupInfo,
   BackupRestoreResponse,
   BotProfile,
+  CheckOpeningMoveResponse,
   DifficultyId,
   DifficultyPreset,
   EngineStatus,
@@ -13,6 +14,10 @@ import type {
   GameState,
   HintResponse,
   ImportGamesResponse,
+  LegalMovesResponse,
+  OpeningDetail,
+  OpeningListItem,
+  OpeningProgress,
   PlayMode,
   PlayerColorChoice,
   PlayerProfile,
@@ -167,6 +172,39 @@ export const apiClient = {
   getProfile: () => requestJson<PlayerProfile>('/api/v1/profile'),
 
   getStatsOverview: () => requestJson<StatsOverviewResponse>('/api/v1/stats/overview'),
+
+  // Тренажёр дебютов (Этап 6)
+  getOpenings: () => requestJson<OpeningListItem[]>('/api/v1/openings'),
+
+  getOpeningDetail: (id: string) =>
+    requestJson<OpeningDetail>(`/api/v1/openings/${id}`),
+
+  checkOpeningMove: (id: string, payload: { ply: number; san: string }) =>
+    requestJson<CheckOpeningMoveResponse>(`/api/v1/openings/${id}/check`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  checkOpeningMoveBySquares: (
+    id: string,
+    payload: { ply: number; from_square: string; to_square: string; promotion?: string | null },
+  ) =>
+    requestJson<CheckOpeningMoveResponse>(`/api/v1/openings/${id}/check-square`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  saveOpeningProgress: (id: string, payload: { completed_plies: number }) =>
+    requestJson<OpeningProgress>(`/api/v1/openings/${id}/progress`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getLegalMoves: (fen: string) =>
+    requestJson<LegalMovesResponse>('/api/v1/chess/legal-moves', {
+      method: 'POST',
+      body: JSON.stringify({ fen }),
+    }),
 
   // Архив партий (Этап 4)
   listArchiveGames: (params?: {

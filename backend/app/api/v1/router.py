@@ -13,9 +13,10 @@ from app.db.session import DatabaseManager
 from app.domains.archive.service import ArchiveService
 from app.domains.backup.service import BackupService
 from app.domains.bots.profiles import BOT_PROFILES
-from app.domains.chess_rules.service import validate_fen_string
+from app.domains.chess_rules.service import compute_legal_moves_for_fen, validate_fen_string
 from app.domains.engine.manager import EngineUnavailableError, StockfishManager
 from app.domains.game.manager import GameSessionManager
+from app.domains.openings.service import OpeningNotFoundError, OpeningsService
 from app.domains.profile_stats.service import ProfileStatsService
 from app.schemas.chess import (
     BotProfileSchema,
@@ -28,10 +29,21 @@ from app.schemas.chess import (
     GameStateSchema,
     HintSchema,
     ImportFenRequest,
+    LegalMovesRequest,
+    LegalMovesResponse,
     MakeMoveRequest,
     UpdateEngineConfigRequest,
     ValidateFenRequest,
     ValidateFenResponse,
+)
+from app.schemas.openings import (
+    CheckOpeningMoveBySquaresRequest,
+    CheckOpeningMoveRequest,
+    CheckOpeningMoveResponse,
+    OpeningDetailSchema,
+    OpeningListItemSchema,
+    OpeningProgressSchema,
+    SaveOpeningProgressRequest,
 )
 from app.schemas.stage4 import (
     ArchiveGameDetailSchema,
@@ -73,6 +85,10 @@ def _stats_svc(request: Request) -> ProfileStatsService:
 
 def _backup_svc(request: Request) -> BackupService:
     return request.app.state.backup_service
+
+
+def _openings_svc(request: Request) -> OpeningsService:
+    return request.app.state.openings_service
 
 
 # ---------------------------------------------------------------------------
@@ -152,6 +168,19 @@ async def evaluate_position(
 async def validate_fen_endpoint(payload: ValidateFenRequest) -> ValidateFenResponse:
     valid, norm_fen, err = validate_fen_string(payload.fen)
     return ValidateFenResponse(valid=valid, normalized_fen=norm_fen, error_ru=err)
+
+
+@api_router.post("/chess/legal-moves", response_model=LegalMovesResponse)
+async def legal_moves_endpoint(payload: LegalMovesRequest) -> LegalMovesResponse:
+    """Легальные ходы из FEN для интерактивной доски (тренажёр дебютов и др.)."""
+    res = compute_legal_moves_for_fen(payload.fen)
+    return LegalMovesResponse(
+        valid=res.valid,
+        turn=res.turn,
+        legal_dests=res.legal_dests,
+        is_check=res.is_check,
+        error_ru=res.error_ru,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -400,6 +429,65 @@ async def get_player_profile(request: Request) -> PlayerProfileSchema:
 @api_router.get("/stats/overview", response_model=StatsOverviewResponse)
 async def get_stats_overview(request: Request) -> StatsOverviewResponse:
     return _stats_svc(request).get_stats_overview()
+
+
+# ---------------------------------------------------------------------------
+# Тренажёр дебютов (Этап 6)
+# ---------------------------------------------------------------------------
+@api_router.get("/openings", response_model=list[OpeningListItemSchema])
+async def list_openings(request: Request) -> list[OpeningListItemSchema]:
+    return _openings_svc(request).list_openings()
+
+
+@api_router.get("/openings/{opening_id}", response_model=OpeningDetailSchema)
+async def get_opening_detail(opening_id: str, request: Request) -> OpeningDetailSchema:
+    try:
+        return _openings_svc(request).get_opening_detail(opening_id)
+    except OpeningNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@api_router.post("/openings/{opening_id}/check", response_model=CheckOpeningMoveResponse)
+async def check_opening_move(
+    opening_id: str,
+    payload: CheckOpeningMoveRequest,
+    request: Request,
+) -> CheckOpeningMoveResponse:
+    try:
+        return _openings_svc(request).check_move(opening_id, payload)
+    except OpeningNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@api_router.post("/openings/{opening_id}/check-square", response_model=CheckOpeningMoveResponse)
+async def check_opening_move_by_squares(
+    opening_id: str,
+    payload: CheckOpeningMoveBySquaresRequest,
+    request: Request,
+) -> CheckOpeningMoveResponse:
+    """Проверка хода тренажёра по клеткам доски (from/to) для интерактивной игры."""
+    try:
+        return _openings_svc(request).check_move_by_squares(opening_id, payload)
+    except OpeningNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@api_router.post("/openings/{opening_id}/progress", response_model=OpeningProgressSchema)
+async def save_opening_progress(
+    opening_id: str,
+    payload: SaveOpeningProgressRequest,
+    request: Request,
+) -> OpeningProgressSchema:
+    try:
+        return _openings_svc(request).save_progress(opening_id, payload)
+    except OpeningNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 # ---------------------------------------------------------------------------
