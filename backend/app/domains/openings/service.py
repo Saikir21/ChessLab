@@ -79,6 +79,8 @@ class OpeningsService:
                 )
                 for idx, mv in enumerate(opening.moves, start=1)
             ],
+            initial_fen=chess.Board().fen(),
+            fens=list(self._positions[opening_id]),
             completed_plies=prog.completed_plies if prog else 0,
             is_completed=bool(prog and prog.is_completed),
         )

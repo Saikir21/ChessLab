@@ -38,6 +38,9 @@ class OpeningDetailSchema(BaseModel):
     description_ru: str
     ideas_ru: list[str] = Field(default_factory=list)
     moves: list[OpeningMoveSchema] = Field(default_factory=list)
+    # FEN начальной позиции и FEN после каждого полухода линии (для доски фронтенда).
+    initial_fen: str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+    fens: list[str] = Field(default_factory=list)
     completed_plies: int = 0
     is_completed: bool = False
 

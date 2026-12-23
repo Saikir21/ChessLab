@@ -83,6 +83,23 @@ class TestOpeningsService:
         finally:
             db.close()
 
+    def test_detail_includes_fen_positions(self, tmp_path: Path) -> None:
+        db = DatabaseManager(tmp_path)
+        db.initialize()
+        svc = OpeningsService(db)
+        try:
+            opening = list_openings()[0]
+            detail = svc.get_opening_detail(opening.id)
+            assert len(detail.fens) == len(opening.moves)
+            # FEN после каждого полухода должен быть валиден и чередовать ходы:
+            # после чётного числа полуходов ход белых, после нечётного — чёрных.
+            for idx, fen in enumerate(detail.fens):
+                board = chess.Board(fen)
+                expected_turn = chess.BLACK if idx % 2 == 0 else chess.WHITE
+                assert board.turn == expected_turn
+        finally:
+            db.close()
+
     def test_check_move_by_squares_correct_and_illegal(self, tmp_path: Path) -> None:
         db = DatabaseManager(tmp_path)
         db.initialize()
