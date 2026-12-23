@@ -18,6 +18,7 @@ import chess.pgn
 
 from app.schemas.chess import (
     GameResultSchema,
+    LegalMovesResponse,
     MaterialStateSchema,
     MoveRecordSchema,
     PieceColor,
@@ -162,6 +163,21 @@ def validate_fen_string(fen: str) -> tuple[bool, str | None, str | None]:
         return True, board.fen(), None
 
     return True, board.fen(), None
+
+
+def compute_legal_moves_for_fen(fen: str) -> LegalMovesResponse:
+    """Валидирует FEN и возвращает легальные ходы и статус шаха для интерактивной доски."""
+    valid, norm_fen, err = validate_fen_string(fen)
+    if not valid or norm_fen is None:
+        return LegalMovesResponse(valid=False, error_ru=err)
+    board = chess.Board(norm_fen)
+    dests, _ = compute_legal_destinations(board)
+    return LegalMovesResponse(
+        valid=True,
+        turn="white" if board.turn == chess.WHITE else "black",
+        legal_dests=dests,
+        is_check=board.is_check(),
+    )
 
 
 def compute_legal_destinations(

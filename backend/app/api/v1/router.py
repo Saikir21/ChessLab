@@ -6,7 +6,6 @@ import asyncio
 import tempfile
 from pathlib import Path
 
-import chess
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
 
@@ -14,7 +13,7 @@ from app.db.session import DatabaseManager
 from app.domains.archive.service import ArchiveService
 from app.domains.backup.service import BackupService
 from app.domains.bots.profiles import BOT_PROFILES
-from app.domains.chess_rules.service import compute_legal_destinations, validate_fen_string
+from app.domains.chess_rules.service import compute_legal_moves_for_fen, validate_fen_string
 from app.domains.engine.manager import EngineUnavailableError, StockfishManager
 from app.domains.game.manager import GameSessionManager
 from app.domains.openings.service import OpeningNotFoundError, OpeningsService
@@ -174,17 +173,7 @@ async def validate_fen_endpoint(payload: ValidateFenRequest) -> ValidateFenRespo
 @api_router.post("/chess/legal-moves", response_model=LegalMovesResponse)
 async def legal_moves_endpoint(payload: LegalMovesRequest) -> LegalMovesResponse:
     """Легальные ходы из FEN для интерактивной доски (тренажёр дебютов и др.)."""
-    valid, norm_fen, err = validate_fen_string(payload.fen)
-    if not valid or norm_fen is None:
-        return LegalMovesResponse(valid=False, error_ru=err)
-    board = chess.Board(norm_fen)
-    dests, _ = compute_legal_destinations(board)
-    return LegalMovesResponse(
-        valid=True,
-        turn="white" if board.turn == chess.WHITE else "black",
-        legal_dests=dests,
-        is_check=board.is_check(),
-    )
+    return compute_legal_moves_for_fen(payload.fen)
 
 
 # ---------------------------------------------------------------------------

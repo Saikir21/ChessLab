@@ -48,7 +48,6 @@ export function OpeningsSection() {
   const [listError, setListError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<OpeningDetail | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
   const [mode, setMode] = useState<TrainerMode>('demo');
 
   // Демонстрация: сколько полуходов линии показано (0 — начальная позиция).
@@ -58,10 +57,13 @@ export function OpeningsSection() {
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const [hintShown, setHintShown] = useState(false);
   const [checking, setChecking] = useState(false);
-  const [legalDests, setLegalDests] = useState<Record<string, string[]>>({});
-  const [legalError, setLegalError] = useState<string | null>(null);
+  const [legalDestsByFen, setLegalDestsByFen] = useState<{
+    fen: string;
+    dests: Record<string, string[]>;
+    error: string | null;
+  } | null>(null);
 
-  const loadList = useCallback(async () => {
+  const reloadOpeningsList = useCallback(async () => {
     try {
       const res = await apiClient.getOpenings();
       setOpenings(res);
@@ -72,22 +74,37 @@ export function OpeningsSection() {
   }, []);
 
   useEffect(() => {
-    void loadList();
-  }, [loadList]);
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await apiClient.getOpenings();
+        if (!cancelled) {
+          setOpenings(res);
+          if (res.length > 0) setSelectedId((prev) => prev ?? res[0].id);
+        }
+      } catch {
+        if (!cancelled) {
+          setListError(
+            'Не удалось загрузить список дебютов. Проверьте, что сервер ChessLab запущен.',
+          );
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Загрузка детали выбранного дебюта.
   useEffect(() => {
     if (!selectedId) return;
     let cancelled = false;
-    setDetailLoading(true);
     void (async () => {
       try {
         const res = await apiClient.getOpeningDetail(selectedId);
         if (!cancelled) setDetail(res);
       } catch {
         if (!cancelled) setDetail(null);
-      } finally {
-        if (!cancelled) setDetailLoading(false);
       }
     })();
     return () => {
@@ -95,34 +112,53 @@ export function OpeningsSection() {
     };
   }, [selectedId]);
 
-  // Сброс состояния тренажёра при смене дебюта или режима.
-  useEffect(() => {
+  const resetTrainerSession = useCallback(() => {
     setDemoPly(0);
     setTrainPly(0);
     setFeedback(null);
     setHintShown(false);
-  }, [selectedId, mode]);
+  }, []);
 
-  const totalPlies = detail?.moves.length ?? 0;
+  const handleSelectOpening = useCallback(
+    (nextId: string) => {
+      if (nextId === selectedId) return;
+      setSelectedId(nextId);
+      resetTrainerSession();
+    },
+    [selectedId, resetTrainerSession],
+  );
+
+  const handleSwitchMode = useCallback(
+    (nextMode: TrainerMode) => {
+      if (nextMode === mode) return;
+      setMode(nextMode);
+      resetTrainerSession();
+    },
+    [mode, resetTrainerSession],
+  );
+
+  const isDetailReady = Boolean(detail && detail.id === selectedId);
+  const totalPlies = isDetailReady && detail ? detail.moves.length : 0;
 
   const currentFen = useMemo(() => {
-    if (!detail) return null;
+    if (!isDetailReady || !detail) return null;
     const ply = mode === 'demo' ? demoPly : trainPly;
     return ply === 0 ? detail.initial_fen : (detail.fens[ply - 1] ?? detail.initial_fen);
-  }, [detail, mode, demoPly, trainPly]);
+  }, [isDetailReady, detail, mode, demoPly, trainPly]);
+
+  const activeTurnColor: PieceColor = currentFen ? fenTurnColor(currentFen) : 'white';
 
   const lastMove = useMemo<[string, string] | null>(() => {
-    if (!detail) return null;
+    if (!isDetailReady || !detail) return null;
     const ply = mode === 'demo' ? demoPly : trainPly;
     if (ply === 0) return null;
     const mv = detail.moves[ply - 1];
     return mv ? [mv.from_square, mv.to_square] : null;
-  }, [detail, mode, demoPly, trainPly]);
+  }, [isDetailReady, detail, mode, demoPly, trainPly]);
 
   // Легальные ходы для интерактивной доски в режиме тренировки.
   useEffect(() => {
     if (mode !== 'train' || !currentFen || trainPly >= totalPlies) {
-      setLegalDests({});
       return;
     }
     let cancelled = false;
@@ -131,16 +167,21 @@ export function OpeningsSection() {
         const res = await apiClient.getLegalMoves(currentFen);
         if (cancelled) return;
         if (res.valid) {
-          setLegalDests(res.legal_dests);
-          setLegalError(null);
+          setLegalDestsByFen({ fen: currentFen, dests: res.legal_dests, error: null });
         } else {
-          setLegalDests({});
-          setLegalError(res.error_ru ?? 'Позиция не распознана.');
+          setLegalDestsByFen({
+            fen: currentFen,
+            dests: {},
+            error: res.error_ru ?? 'Позиция не распознана.',
+          });
         }
       } catch {
         if (!cancelled) {
-          setLegalDests({});
-          setLegalError('Не удалось получить легальные ходы.');
+          setLegalDestsByFen({
+            fen: currentFen,
+            dests: {},
+            error: 'Не удалось получить легальные ходы.',
+          });
         }
       }
     })();
@@ -149,19 +190,35 @@ export function OpeningsSection() {
     };
   }, [mode, currentFen, trainPly, totalPlies]);
 
+  const activeLegalDests =
+    mode === 'train' && trainPly < totalPlies && legalDestsByFen?.fen === currentFen
+      ? legalDestsByFen.dests
+      : {};
+  const legalError =
+    mode === 'train' && legalDestsByFen?.fen === currentFen ? legalDestsByFen.error : null;
+
   const handleDemoStep = (delta: number) => {
     setFeedback(null);
-    setDemoPly((prev) => {
-      const next = Math.min(totalPlies, Math.max(0, prev + delta));
-      // Показ всей линии до конца — сохраняем прогресс демонстрации.
-      if (next === totalPlies && detail && !detail.is_completed) {
-        void apiClient
-          .saveOpeningProgress(detail.id, { completed_plies: totalPlies })
-          .then(() => void loadList())
-          .catch(() => undefined);
-      }
-      return next;
-    });
+    const next = Math.min(totalPlies, Math.max(0, demoPly + delta));
+    setDemoPly(next);
+    // Показ всей линии до конца в демонстрации фиксирует ознакомление с линией (прогресс не убывает).
+    if (next === totalPlies && totalPlies > 0 && detail && !detail.is_completed) {
+      void apiClient
+        .saveOpeningProgress(detail.id, { completed_plies: totalPlies })
+        .then((saved) => {
+          setDetail((prev) =>
+            prev && prev.id === detail.id
+              ? {
+                  ...prev,
+                  completed_plies: saved.completed_plies,
+                  is_completed: saved.is_completed,
+                }
+              : prev,
+          );
+          return reloadOpeningsList();
+        })
+        .catch(() => undefined);
+    }
   };
 
   const handleTrainMove = useCallback(
@@ -183,7 +240,12 @@ export function OpeningsSection() {
               kind: 'success',
               text: `Линия воспроизведена полностью! ${mv ? mv.explanation_ru : ''}`.trim(),
             });
-            void loadList();
+            setDetail((prev) =>
+              prev && prev.id === detail.id
+                ? { ...prev, completed_plies: res.completed_plies, is_completed: true }
+                : prev,
+            );
+            void reloadOpeningsList();
           } else {
             setFeedback({
               kind: 'success',
@@ -199,7 +261,7 @@ export function OpeningsSection() {
         setChecking(false);
       }
     },
-    [detail, checking, trainPly, totalPlies, loadList],
+    [detail, checking, trainPly, totalPlies, reloadOpeningsList],
   );
 
   const handleShowHint = () => {
@@ -244,7 +306,7 @@ export function OpeningsSection() {
         </h1>
         <p className="mt-1 text-xs text-[var(--text-secondary)]">
           Шесть базовых начал для игрока ~460 Elo: изучите идею линии в демонстрации и
-          воспроизведите её ходми на доске в тренировке.
+          воспроизведите её ходами на доске в тренировке.
         </p>
       </header>
 
@@ -258,7 +320,7 @@ export function OpeningsSection() {
                 key={op.id}
                 type="button"
                 data-testid={`opening-card-${op.id}`}
-                onClick={() => setSelectedId(op.id)}
+                onClick={() => handleSelectOpening(op.id)}
                 className={`rounded-lg border p-3 text-left transition-colors ${
                   active
                     ? 'border-[#7eba3b] bg-[var(--bg-elevated)]'
@@ -294,7 +356,7 @@ export function OpeningsSection() {
             <select
               id="opening-select"
               value={selectedId ?? ''}
-              onChange={(e) => setSelectedId(e.target.value)}
+              onChange={(e) => handleSelectOpening(e.target.value)}
               className="mt-1 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1.5 text-sm text-[var(--text-primary)]"
             >
               {openings.map((op) => (
@@ -310,7 +372,7 @@ export function OpeningsSection() {
             <button
               type="button"
               data-testid="mode-demo"
-              onClick={() => setMode('demo')}
+              onClick={() => handleSwitchMode('demo')}
               className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
                 mode === 'demo'
                   ? 'bg-[#7eba3b] text-white'
@@ -323,7 +385,7 @@ export function OpeningsSection() {
             <button
               type="button"
               data-testid="mode-train"
-              onClick={() => setMode('train')}
+              onClick={() => handleSwitchMode('train')}
               className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
                 mode === 'train'
                   ? 'bg-[#7eba3b] text-white'
@@ -341,7 +403,7 @@ export function OpeningsSection() {
             )}
           </div>
 
-          {detailLoading || !detail ? (
+          {!isDetailReady || !detail ? (
             <div className="flex flex-1 items-center justify-center text-sm text-[var(--text-secondary)]">
               Загрузка линии дебюта…
             </div>
@@ -352,9 +414,11 @@ export function OpeningsSection() {
                 <ChessgroundBoard
                   fen={currentFen ?? detail.initial_fen}
                   orientation="white"
-                  turnColor={currentFen ? fenTurnColor(currentFen) : 'white'}
-                  movableColor={mode === 'train' && trainPly < totalPlies ? 'white' : undefined}
-                  legalDests={mode === 'train' ? legalDests : {}}
+                  turnColor={activeTurnColor}
+                  movableColor={
+                    mode === 'train' && trainPly < totalPlies ? activeTurnColor : undefined
+                  }
+                  legalDests={activeLegalDests}
                   lastMove={lastMove}
                   isCheck={false}
                   interactive={mode === 'train' && trainPly < totalPlies && !checking}
@@ -481,8 +545,11 @@ export function OpeningsSection() {
                     ) : (
                       <>
                         <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                          Ход №{trainPly + 1} за белых. Перетащите фигуру на доске — backend
-                          проверит его через python-chess.
+                          Полуход №{trainPly + 1} за{' '}
+                          <strong className="text-[var(--text-primary)]">
+                            {activeTurnColor === 'white' ? 'белых' : 'чёрных'}
+                          </strong>
+                          . Сделайте ход на доске — сервер проверит его через python-chess.
                         </p>
                         <div className="mt-2 flex items-center gap-2">
                           <button
