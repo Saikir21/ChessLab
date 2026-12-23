@@ -46,6 +46,7 @@ class TestOpeningData:
         san_token_re = re.compile(
             r"^(?:O-O(?:-O)?|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?[+#]?|[a-h]|[KQRBN])$"
         )
+        allowed_chess_terms = {"FIDE", "PGN", "FEN", "SAN", "UCI", "ECO", "Elo"}
         latin_word_re = re.compile(r"[A-Za-z]+")
         hybrid_script_re = re.compile(r"[А-Яа-яЁё][A-Za-z]|[A-Za-z][А-Яа-яЁё]")
 
@@ -58,20 +59,21 @@ class TestOpeningData:
                 *(m.hint_ru for m in opening.moves),
             ]
             for txt in texts:
+                preview = f"{txt[:77]}..." if len(txt) > 80 else txt
                 # Ни одного смешанного кириллическо-латинского слова (кроме русских букв фигур К/С/Л/Ф/Кр перед клеткой a-h)
                 for match in hybrid_script_re.finditer(txt):
                     span_start = max(0, match.start() - 3)
                     span_end = min(len(txt), match.end() + 4)
                     snippet = txt[span_start:span_end]
                     assert re.search(r"(?:Кр|[КСЛФ])[a-h][1-8×x]?", snippet), (
-                        f"Смешанная кириллица/латиница в '{opening.id}': {snippet!r} ({txt!r})"
+                        f"Смешанная кириллица/латиница в '{opening.id}': {snippet!r} ({preview!r})"
                     )
 
-                # Латинские последовательности >= 4 букв допускаются только если это валидный SAN-ход (например Nxd4, cxd4)
+                # Латинские последовательности >= 4 букв допускаются только для SAN-ходов и стандартных шахматных аббревиатур
                 for word in latin_word_re.findall(txt):
-                    if len(word) >= 4:
+                    if len(word) >= 4 and word not in allowed_chess_terms:
                         assert san_token_re.match(word), (
-                            f"Постороннее латинское слово {word!r} в '{opening.id}': {txt!r}"
+                            f"Постороннее латинское слово {word!r} в '{opening.id}': {preview!r}"
                         )
 
 

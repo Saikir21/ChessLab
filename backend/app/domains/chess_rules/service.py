@@ -12,17 +12,29 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+from dataclasses import dataclass, field
 
 import chess
 import chess.pgn
 
 from app.schemas.chess import (
     GameResultSchema,
-    LegalMovesResponse,
     MaterialStateSchema,
     MoveRecordSchema,
     PieceColor,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class FenLegalMovesAnalysis:
+    """Чистый доменный результат расчёта легальных ходов позиции FEN (без HTTP DTO)."""
+
+    valid: bool
+    turn: PieceColor | None = None
+    legal_dests: dict[str, list[str]] = field(default_factory=dict)
+    is_check: bool = False
+    error_ru: str | None = None
+
 
 PIECE_VALUES: dict[int, int] = {
     chess.PAWN: 1,
@@ -165,14 +177,14 @@ def validate_fen_string(fen: str) -> tuple[bool, str | None, str | None]:
     return True, board.fen(), None
 
 
-def compute_legal_moves_for_fen(fen: str) -> LegalMovesResponse:
-    """Валидирует FEN и возвращает легальные ходы и статус шаха для интерактивной доски."""
+def compute_legal_moves_for_fen(fen: str) -> FenLegalMovesAnalysis:
+    """Валидирует FEN и возвращает чистый доменный результат легальных ходов и статуса шаха."""
     valid, norm_fen, err = validate_fen_string(fen)
     if not valid or norm_fen is None:
-        return LegalMovesResponse(valid=False, error_ru=err)
+        return FenLegalMovesAnalysis(valid=False, error_ru=err)
     board = chess.Board(norm_fen)
     dests, _ = compute_legal_destinations(board)
-    return LegalMovesResponse(
+    return FenLegalMovesAnalysis(
         valid=True,
         turn="white" if board.turn == chess.WHITE else "black",
         legal_dests=dests,

@@ -43,6 +43,10 @@ vi.mock('../components/board/ChessgroundBoard', () => ({
   ),
 }));
 
+const INITIAL_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+const AFTER_E4_FEN = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1';
+const AFTER_E5_FEN = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2';
+
 const MOCK_LIST: OpeningListItem[] = [
   {
     id: 'italian',
@@ -62,11 +66,8 @@ const MOCK_DETAIL: OpeningDetail = {
   eco: 'C50',
   description_ru: 'Классическое открытое начало.',
   ideas_ru: ['Захватить центр пешками и быстро развить лёгкие фигуры.'],
-  initial_fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
-  fens: [
-    'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1',
-    'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2',
-  ],
+  initial_fen: INITIAL_FEN,
+  fens: [AFTER_E4_FEN, AFTER_E5_FEN],
   moves: [
     {
       ply: 1,
@@ -91,7 +92,9 @@ const MOCK_DETAIL: OpeningDetail = {
 
 describe('OpeningsSection — Тренажёр дебютов', () => {
   beforeEach(() => {
+    // Чистый сброс всех моков и явное восстановление дефолтных заглушек API.
     vi.restoreAllMocks();
+    vi.clearAllMocks();
     vi.spyOn(apiClient, 'getOpenings').mockResolvedValue(MOCK_LIST);
     vi.spyOn(apiClient, 'getOpeningDetail').mockResolvedValue(MOCK_DETAIL);
     vi.spyOn(apiClient, 'getLegalMoves').mockImplementation(
@@ -125,6 +128,7 @@ describe('OpeningsSection — Тренажёр дебютов', () => {
 
     fireEvent.click(screen.getByTestId('demo-forward'));
     expect(screen.getByText('Захват центра пешкой.')).toBeInTheDocument();
+    expect(screen.getByTestId('mock-cg-board')).toHaveAttribute('data-fen', AFTER_E4_FEN);
 
     fireEvent.click(screen.getByTestId('demo-forward'));
     await waitFor(() => {
@@ -132,7 +136,7 @@ describe('OpeningsSection — Тренажёр дебютов', () => {
     });
   });
 
-  it('switches movableColor from white (ply 1) to black (ply 2) in train mode', async () => {
+  it('updates board FEN and switches movableColor from white to black in train mode', async () => {
     const checkSpy = vi
       .spyOn(apiClient, 'checkOpeningMoveBySquares')
       .mockResolvedValueOnce({
@@ -161,10 +165,10 @@ describe('OpeningsSection — Тренажёр дебютов', () => {
 
     fireEvent.click(screen.getByTestId('mode-train'));
     await waitFor(() => {
+      expect(screen.getByTestId('mock-cg-board')).toHaveAttribute('data-fen', INITIAL_FEN);
       expect(screen.getByTestId('mock-cg-board')).toHaveAttribute('data-movable', 'white');
     });
 
-    // Ход 1 за белых: e2-e4
     fireEvent.click(screen.getByTestId('mock-play-e2e4'));
     await waitFor(() => {
       expect(checkSpy).toHaveBeenCalledWith('italian', {
@@ -172,14 +176,29 @@ describe('OpeningsSection — Тренажёр дебютов', () => {
         from_square: 'e2',
         to_square: 'e4',
       });
-      // На 2-м полуходе очередь переходит к чёрным, доска разрешает двигать чёрные фигуры
+      expect(screen.getByTestId('mock-cg-board')).toHaveAttribute('data-fen', AFTER_E4_FEN);
       expect(screen.getByTestId('mock-cg-board')).toHaveAttribute('data-movable', 'black');
     });
 
-    // Ход 2 за чёрных: e7-e5
     fireEvent.click(screen.getByTestId('mock-play-e7e5'));
     await waitFor(() => {
       expect(screen.getByText('Отлично! Линия воспроизведена полностью.')).toBeInTheDocument();
+    });
+  });
+
+  it('displays Russian error states when list or detail requests fail', async () => {
+    vi.spyOn(apiClient, 'getOpenings').mockRejectedValueOnce(new Error('network error'));
+    const { unmount } = render(<OpeningsSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId('openings-list-error')).toBeInTheDocument();
+    });
+    unmount();
+
+    vi.spyOn(apiClient, 'getOpenings').mockResolvedValueOnce(MOCK_LIST);
+    vi.spyOn(apiClient, 'getOpeningDetail').mockRejectedValueOnce(new Error('detail 500'));
+    render(<OpeningsSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId('opening-detail-error')).toBeInTheDocument();
     });
   });
 });

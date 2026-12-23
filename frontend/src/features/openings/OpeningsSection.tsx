@@ -25,6 +25,8 @@ interface FeedbackState {
   text: string;
 }
 
+const EMPTY_DESTS: Record<string, string[]> = {};
+
 function fenTurnColor(fen: string): PieceColor {
   return (fen.split(' ')[1] ?? 'w') === 'b' ? 'black' : 'white';
 }
@@ -48,6 +50,7 @@ export function OpeningsSection() {
   const [listError, setListError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<OpeningDetail | null>(null);
+  const [detailErrorForId, setDetailErrorForId] = useState<string | null>(null);
   const [mode, setMode] = useState<TrainerMode>('demo');
 
   // Демонстрация: сколько полуходов линии показано (0 — начальная позиция).
@@ -60,6 +63,7 @@ export function OpeningsSection() {
   const [legalDestsByFen, setLegalDestsByFen] = useState<{
     fen: string;
     dests: Record<string, string[]>;
+    isCheck: boolean;
     error: string | null;
   } | null>(null);
 
@@ -95,16 +99,22 @@ export function OpeningsSection() {
     };
   }, []);
 
-  // Загрузка детали выбранного дебюта.
+  // Загрузка детали выбранного дебюта с обработкой сетевых ошибок.
   useEffect(() => {
     if (!selectedId) return;
     let cancelled = false;
     void (async () => {
       try {
         const res = await apiClient.getOpeningDetail(selectedId);
-        if (!cancelled) setDetail(res);
+        if (!cancelled) {
+          setDetail(res);
+          setDetailErrorForId(null);
+        }
       } catch {
-        if (!cancelled) setDetail(null);
+        if (!cancelled) {
+          setDetail(null);
+          setDetailErrorForId(selectedId);
+        }
       }
     })();
     return () => {
@@ -117,11 +127,13 @@ export function OpeningsSection() {
     setTrainPly(0);
     setFeedback(null);
     setHintShown(false);
+    setLegalDestsByFen(null);
   }, []);
 
   const handleSelectOpening = useCallback(
     (nextId: string) => {
       if (nextId === selectedId) return;
+      setDetailErrorForId(null);
       setSelectedId(nextId);
       resetTrainerSession();
     },
@@ -138,6 +150,7 @@ export function OpeningsSection() {
   );
 
   const isDetailReady = Boolean(detail && detail.id === selectedId);
+  const hasDetailError = Boolean(selectedId && detailErrorForId === selectedId);
   const totalPlies = isDetailReady && detail ? detail.moves.length : 0;
 
   const currentFen = useMemo(() => {
@@ -167,11 +180,17 @@ export function OpeningsSection() {
         const res = await apiClient.getLegalMoves(currentFen);
         if (cancelled) return;
         if (res.valid) {
-          setLegalDestsByFen({ fen: currentFen, dests: res.legal_dests, error: null });
+          setLegalDestsByFen({
+            fen: currentFen,
+            dests: res.legal_dests,
+            isCheck: res.is_check,
+            error: null,
+          });
         } else {
           setLegalDestsByFen({
             fen: currentFen,
-            dests: {},
+            dests: EMPTY_DESTS,
+            isCheck: false,
             error: res.error_ru ?? 'Позиция не распознана.',
           });
         }
@@ -179,7 +198,8 @@ export function OpeningsSection() {
         if (!cancelled) {
           setLegalDestsByFen({
             fen: currentFen,
-            dests: {},
+            dests: EMPTY_DESTS,
+            isCheck: false,
             error: 'Не удалось получить легальные ходы.',
           });
         }
@@ -190,47 +210,58 @@ export function OpeningsSection() {
     };
   }, [mode, currentFen, trainPly, totalPlies]);
 
-  const activeLegalDests =
-    mode === 'train' && trainPly < totalPlies && legalDestsByFen?.fen === currentFen
-      ? legalDestsByFen.dests
-      : {};
+  const activeLegalDests = useMemo(
+    () =>
+      mode === 'train' && trainPly < totalPlies && legalDestsByFen?.fen === currentFen
+        ? legalDestsByFen.dests
+        : EMPTY_DESTS,
+    [mode, trainPly, totalPlies, legalDestsByFen, currentFen],
+  );
+
+  const activeIsCheck =
+    mode === 'train' && legalDestsByFen?.fen === currentFen ? legalDestsByFen.isCheck : false;
   const legalError =
     mode === 'train' && legalDestsByFen?.fen === currentFen ? legalDestsByFen.error : null;
 
-  const handleDemoStep = (delta: number) => {
-    setFeedback(null);
-    const next = Math.min(totalPlies, Math.max(0, demoPly + delta));
-    setDemoPly(next);
-    // Показ всей линии до конца в демонстрации фиксирует ознакомление с линией (прогресс не убывает).
-    if (next === totalPlies && totalPlies > 0 && detail && !detail.is_completed) {
-      void apiClient
-        .saveOpeningProgress(detail.id, { completed_plies: totalPlies })
-        .then((saved) => {
-          setDetail((prev) =>
-            prev && prev.id === detail.id
-              ? {
-                  ...prev,
-                  completed_plies: saved.completed_plies,
-                  is_completed: saved.is_completed,
-                }
-              : prev,
-          );
-          return reloadOpeningsList();
-        })
-        .catch(() => undefined);
-    }
-  };
+  const handleDemoStep = useCallback(
+    (delta: number) => {
+      setFeedback(null);
+      const next = Math.min(totalPlies, Math.max(0, demoPly + delta));
+      setDemoPly(next);
+      // Сохранение прогресса по завершении демонстрации линии (прогресс монотонно не убывает).
+      if (next === totalPlies && totalPlies > 0 && detail && !detail.is_completed) {
+        void apiClient
+          .saveOpeningProgress(detail.id, { completed_plies: totalPlies })
+          .then((saved) => {
+            setDetail((prev) =>
+              prev && prev.id === detail.id
+                ? {
+                    ...prev,
+                    completed_plies: saved.completed_plies,
+                    is_completed: saved.is_completed,
+                  }
+                : prev,
+            );
+            return reloadOpeningsList();
+          })
+          .catch(() => undefined);
+      }
+    },
+    [demoPly, totalPlies, detail, reloadOpeningsList],
+  );
 
   const handleTrainMove = useCallback(
     async (orig: string, dest: string) => {
       if (!detail || checking || trainPly >= totalPlies) return;
+      const targetOpeningId = detail.id;
       setChecking(true);
       setHintShown(false);
       try {
         const res: CheckOpeningMoveResponse = await apiClient.checkOpeningMoveBySquares(
-          detail.id,
+          targetOpeningId,
           { ply: trainPly + 1, from_square: orig, to_square: dest },
         );
+        if (selectedId !== targetOpeningId) return;
         if (res.correct) {
           const nextPly = trainPly + 1;
           setTrainPly(nextPly);
@@ -241,7 +272,7 @@ export function OpeningsSection() {
               text: `Линия воспроизведена полностью! ${mv ? mv.explanation_ru : ''}`.trim(),
             });
             setDetail((prev) =>
-              prev && prev.id === detail.id
+              prev && prev.id === targetOpeningId
                 ? { ...prev, completed_plies: res.completed_plies, is_completed: true }
                 : prev,
             );
@@ -256,12 +287,14 @@ export function OpeningsSection() {
           setFeedback({ kind: 'error', text: res.message_ru });
         }
       } catch {
-        setFeedback({ kind: 'error', text: 'Не удалось проверить ход. Попробуйте ещё раз.' });
+        if (selectedId === targetOpeningId) {
+          setFeedback({ kind: 'error', text: 'Не удалось проверить ход. Попробуйте ещё раз.' });
+        }
       } finally {
         setChecking(false);
       }
     },
-    [detail, checking, trainPly, totalPlies, reloadOpeningsList],
+    [detail, checking, trainPly, totalPlies, selectedId, reloadOpeningsList],
   );
 
   const handleShowHint = () => {
@@ -279,7 +312,10 @@ export function OpeningsSection() {
 
   if (listError) {
     return (
-      <div className="flex h-full items-center justify-center px-6 text-center text-sm text-[var(--text-muted)]">
+      <div
+        className="flex h-full items-center justify-center px-6 text-center text-sm text-[var(--text-muted)]"
+        data-testid="openings-list-error"
+      >
         {listError}
       </div>
     );
@@ -403,7 +439,28 @@ export function OpeningsSection() {
             )}
           </div>
 
-          {!isDetailReady || !detail ? (
+          {hasDetailError ? (
+            <div
+              className="flex flex-1 flex-col items-center justify-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-6 text-center text-xs text-[var(--text-secondary)]"
+              data-testid="opening-detail-error"
+            >
+              <span>Не удалось загрузить данные выбранного дебюта.</span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!selectedId) return;
+                  setDetailErrorForId(null);
+                  void apiClient
+                    .getOpeningDetail(selectedId)
+                    .then((res) => setDetail(res))
+                    .catch(() => setDetailErrorForId(selectedId));
+                }}
+                className="btn-chess-secondary rounded-md px-3 py-1.5 text-xs"
+              >
+                Повторить загрузку
+              </button>
+            </div>
+          ) : !isDetailReady || !detail ? (
             <div className="flex flex-1 items-center justify-center text-sm text-[var(--text-secondary)]">
               Загрузка линии дебюта…
             </div>
@@ -420,7 +477,7 @@ export function OpeningsSection() {
                   }
                   legalDests={activeLegalDests}
                   lastMove={lastMove}
-                  isCheck={false}
+                  isCheck={activeIsCheck}
                   interactive={mode === 'train' && trainPly < totalPlies && !checking}
                   showLegalMoves
                   showLastMove

@@ -173,7 +173,14 @@ async def validate_fen_endpoint(payload: ValidateFenRequest) -> ValidateFenRespo
 @api_router.post("/chess/legal-moves", response_model=LegalMovesResponse)
 async def legal_moves_endpoint(payload: LegalMovesRequest) -> LegalMovesResponse:
     """Легальные ходы из FEN для интерактивной доски (тренажёр дебютов и др.)."""
-    return compute_legal_moves_for_fen(payload.fen)
+    res = compute_legal_moves_for_fen(payload.fen)
+    return LegalMovesResponse(
+        valid=res.valid,
+        turn=res.turn,
+        legal_dests=res.legal_dests,
+        is_check=res.is_check,
+        error_ru=res.error_ru,
+    )
 
 
 # ---------------------------------------------------------------------------
