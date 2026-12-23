@@ -25,6 +25,8 @@ class OpeningMoveSchema(BaseModel):
 
     ply: int
     san: str
+    from_square: str
+    to_square: str
     explanation_ru: str
     hint_ru: str
 

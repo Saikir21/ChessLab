@@ -64,21 +64,28 @@ class OpeningsService:
     def get_opening_detail(self, opening_id: str) -> OpeningDetailSchema:
         opening = self._require(opening_id)
         prog = self._get_progress(opening_id)
+        board = chess.Board()
+        moves_schema: list[OpeningMoveSchema] = []
+        for idx, mv in enumerate(opening.moves, start=1):
+            move = board.parse_san(mv.san)
+            moves_schema.append(
+                OpeningMoveSchema(
+                    ply=idx,
+                    san=mv.san,
+                    from_square=chess.square_name(move.from_square),
+                    to_square=chess.square_name(move.to_square),
+                    explanation_ru=mv.explanation_ru,
+                    hint_ru=mv.hint_ru,
+                )
+            )
+            board.push(move)
         return OpeningDetailSchema(
             id=opening.id,
             name_ru=opening.name_ru,
             eco=opening.eco,
             description_ru=opening.description_ru,
             ideas_ru=list(opening.ideas_ru),
-            moves=[
-                OpeningMoveSchema(
-                    ply=idx,
-                    san=mv.san,
-                    explanation_ru=mv.explanation_ru,
-                    hint_ru=mv.hint_ru,
-                )
-                for idx, mv in enumerate(opening.moves, start=1)
-            ],
+            moves=moves_schema,
             initial_fen=chess.Board().fen(),
             fens=list(self._positions[opening_id]),
             completed_plies=prog.completed_plies if prog else 0,
