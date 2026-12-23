@@ -3,6 +3,7 @@ import { Sidebar } from './components/layout/Sidebar';
 import { ArchiveSection } from './features/archive/ArchiveSection';
 import { BattleHistorySection } from './features/history/BattleHistorySection';
 import { HomeSection } from './features/home/HomeSection';
+import { OpeningsSection } from './features/openings/OpeningsSection';
 import { InDevelopmentSection } from './features/placeholder/InDevelopmentSection';
 import { PlayWorkspace } from './features/play/PlayWorkspace';
 import { SettingsSection } from './features/settings/SettingsSection';
@@ -16,7 +17,7 @@ const PAGE_TITLES: Record<NavSectionId, string> = {
   history: 'ChessLab — История боёв',
   puzzles: 'ChessLab — Задачи (в разработке)',
   lessons: 'ChessLab — Обучение (в разработке)',
-  openings: 'ChessLab — Дебюты (в разработке)',
+  openings: 'ChessLab — Дебюты',
   analysis: 'ChessLab — Анализ (в разработке)',
   coach: 'ChessLab — ИИ-тренер (в разработке)',
   stats: 'ChessLab — Статистика',
@@ -59,6 +60,8 @@ export function App() {
           <BattleHistorySection onNavigate={setActiveSection} />
         ) : activeSection === 'archive' ? (
           <ArchiveSection onOpenOnBoard={() => setActiveSection('play')} />
+        ) : activeSection === 'openings' ? (
+          <OpeningsSection />
         ) : activeSection === 'stats' ? (
           <StatsSection />
         ) : activeSection === 'settings' ? (

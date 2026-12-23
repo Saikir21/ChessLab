@@ -3,7 +3,7 @@ import type { NavSectionId } from '../../types/chess';
 
 type PendingSectionId = Exclude<
   NavSectionId,
-  'home' | 'play' | 'history' | 'archive' | 'stats' | 'settings'
+  'home' | 'play' | 'history' | 'archive' | 'stats' | 'settings' | 'openings'
 >;
 
 const SECTION_META: Record<
@@ -21,12 +21,6 @@ const SECTION_META: Record<
     stage: 'Этап 6 дорожной карты',
     summary:
       'Раздел находится в разработке. Здесь будут пошаговые практические курсы от базовой безопасности фигур до типовых эндшпилей.',
-  },
-  openings: {
-    title: 'Тренажёр дебютов',
-    stage: 'Этап 6 дорожной карты',
-    summary:
-      'Раздел находится в разработке. Здесь появится дерево личного дебютного репертуара с интервальным повторением ходов.',
   },
   analysis: {
     title: 'Глубокий анализ партий',

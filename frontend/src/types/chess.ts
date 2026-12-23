@@ -330,3 +330,66 @@ export interface BackupRestoreResponse {
   player_rating: number;
   message_ru: string;
 }
+
+// ---------------------------------------------------------------------------
+// Тренажёр дебютов (Этап 6)
+// ---------------------------------------------------------------------------
+
+export interface OpeningListItem {
+  id: string;
+  name_ru: string;
+  eco: string;
+  description_ru: string;
+  ideas_ru: string[];
+  move_count: number;
+  completed_plies: number;
+  is_completed: boolean;
+}
+
+export interface OpeningMove {
+  ply: number;
+  san: string;
+  from_square: string;
+  to_square: string;
+  explanation_ru: string;
+  hint_ru: string;
+}
+
+export interface OpeningDetail {
+  id: string;
+  name_ru: string;
+  eco: string;
+  description_ru: string;
+  ideas_ru: string[];
+  moves: OpeningMove[];
+  initial_fen: string;
+  fens: string[];
+  completed_plies: number;
+  is_completed: boolean;
+}
+
+export interface CheckOpeningMoveResponse {
+  correct: boolean;
+  message_ru: string;
+  expected_san: string | null;
+  hint_ru: string;
+  explanation_ru: string | null;
+  completed_plies: number;
+  is_finished: boolean;
+}
+
+export interface LegalMovesResponse {
+  valid: boolean;
+  turn: PieceColor | null;
+  legal_dests: Record<string, string[]>;
+  is_check: boolean;
+  error_ru: string | null;
+}
+
+export interface OpeningProgress {
+  opening_id: string;
+  completed_plies: number;
+  is_completed: boolean;
+  attempts: number;
+  updated_at: string;
+}
