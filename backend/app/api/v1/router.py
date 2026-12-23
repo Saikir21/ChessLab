@@ -38,6 +38,7 @@ from app.schemas.chess import (
     ValidateFenResponse,
 )
 from app.schemas.openings import (
+    CheckOpeningMoveBySquaresRequest,
     CheckOpeningMoveRequest,
     CheckOpeningMoveResponse,
     OpeningDetailSchema,
@@ -458,6 +459,21 @@ async def check_opening_move(
 ) -> CheckOpeningMoveResponse:
     try:
         return _openings_svc(request).check_move(opening_id, payload)
+    except OpeningNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@api_router.post("/openings/{opening_id}/check-square", response_model=CheckOpeningMoveResponse)
+async def check_opening_move_by_squares(
+    opening_id: str,
+    payload: CheckOpeningMoveBySquaresRequest,
+    request: Request,
+) -> CheckOpeningMoveResponse:
+    """Проверка хода тренажёра по клеткам доски (from/to) для интерактивной игры."""
+    try:
+        return _openings_svc(request).check_move_by_squares(opening_id, payload)
     except OpeningNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:

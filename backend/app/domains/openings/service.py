@@ -9,6 +9,7 @@ from app.db.session import DatabaseManager
 from app.domains.openings.data import Opening, get_opening, list_openings
 from app.models import OpeningProgressModel, utcnow
 from app.schemas.openings import (
+    CheckOpeningMoveBySquaresRequest,
     CheckOpeningMoveRequest,
     CheckOpeningMoveResponse,
     OpeningDetailSchema,
@@ -133,6 +134,79 @@ class OpeningsService:
             explanation_ru=expected.explanation_ru if correct else None,
             completed_plies=completed_plies,
             is_finished=is_finished,
+        )
+
+    def check_move_by_squares(
+        self, opening_id: str, payload: CheckOpeningMoveBySquaresRequest
+    ) -> CheckOpeningMoveResponse:
+        """Проверка хода, заданного клетками доски (from/to), через python-chess.
+
+        Доска Chessground передаёт исходную и целевую клетки; здесь они преобразуются
+        в допустимый ход python-chess, а затем в SAN для сверки с линией дебюта.
+        """
+        opening = self._require(opening_id)
+        total = len(opening.moves)
+        if payload.ply < 1 or payload.ply > total:
+            raise ValueError(f"Номер полухода должен быть от 1 до {total} для дебюта {opening_id}.")
+
+        fen_before = (
+            self._positions[opening_id][payload.ply - 2]
+            if payload.ply >= 2
+            else (chess.Board().fen())
+        )
+        board = chess.Board(fen_before)
+        expected = opening.moves[payload.ply - 1]
+
+        try:
+            from_sq = chess.parse_square(payload.from_square)
+            to_sq = chess.parse_square(payload.to_square)
+        except ValueError:
+            return CheckOpeningMoveResponse(
+                correct=False,
+                message_ru=f"Клетка «{payload.from_square}»–«{payload.to_square}» не распознана.",
+                expected_san=expected.san,
+                hint_ru=expected.hint_ru,
+                explanation_ru=None,
+                completed_plies=payload.ply - 1,
+                is_finished=False,
+            )
+
+        promotion_piece: int | None = None
+        if payload.promotion:
+            promotion_piece = {
+                "q": chess.QUEEN,
+                "r": chess.ROOK,
+                "b": chess.BISHOP,
+                "n": chess.KNIGHT,
+            }.get(payload.promotion.lower())
+            if promotion_piece is None:
+                return CheckOpeningMoveResponse(
+                    correct=False,
+                    message_ru="Неизвестная фигура для превращения пешки.",
+                    expected_san=expected.san,
+                    hint_ru=expected.hint_ru,
+                    explanation_ru=None,
+                    completed_plies=payload.ply - 1,
+                    is_finished=False,
+                )
+
+        move = chess.Move(from_sq, to_sq, promotion=promotion_piece)
+        if move not in board.legal_moves:
+            return CheckOpeningMoveResponse(
+                correct=False,
+                message_ru=(
+                    f"Ход {payload.from_square}–{payload.to_square} не легален в этой позиции. "
+                    f"{expected.hint_ru}"
+                ),
+                expected_san=expected.san,
+                hint_ru=expected.hint_ru,
+                explanation_ru=None,
+                completed_plies=payload.ply - 1,
+                is_finished=False,
+            )
+
+        return self.check_move(
+            opening_id, CheckOpeningMoveRequest(ply=payload.ply, san=board.san(move))
         )
 
     def save_progress(

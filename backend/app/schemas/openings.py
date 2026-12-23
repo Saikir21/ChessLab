@@ -59,6 +59,19 @@ class CheckOpeningMoveRequest(BaseModel):
     san: str = Field(min_length=1, max_length=16)
 
 
+class CheckOpeningMoveBySquaresRequest(BaseModel):
+    """Запрос проверки хода по клеткам доски (интерактивный тренажёр).
+
+    Доска Chessground возвращает исходную и целевую клетки; backend через
+    python-chess преобразует их в SAN и проверяет соответствие линии дебюта.
+    """
+
+    ply: int = Field(ge=1)
+    from_square: str = Field(min_length=2, max_length=2)
+    to_square: str = Field(min_length=2, max_length=2)
+    promotion: str | None = Field(default=None, min_length=1, max_length=1)
+
+
 class CheckOpeningMoveResponse(BaseModel):
     """Результат проверки хода."""
 

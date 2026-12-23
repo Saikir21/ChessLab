@@ -83,11 +83,34 @@ class TestOpeningsService:
         finally:
             db.close()
 
+    def test_check_move_by_squares_correct_and_illegal(self, tmp_path: Path) -> None:
+        db = DatabaseManager(tmp_path)
+        db.initialize()
+        svc = OpeningsService(db)
+        try:
+            first = list_openings()[0]
+            # Первый ход Итальянской — e2–e4 (e4).
+            ok = svc.check_move_by_squares(first.id, _sq_req(ply=1, frm="e2", to="e4"))
+            assert ok.correct and ok.completed_plies == 1
+
+            # Нелегальный ход в начальной позиции (король на e1 не ходит на e3).
+            bad = svc.check_move_by_squares(first.id, _sq_req(ply=1, frm="e1", to="e3"))
+            assert bad.correct is False
+            assert bad.expected_san is not None
+        finally:
+            db.close()
+
 
 def _req(ply: int, san: str):
     from app.schemas.openings import CheckOpeningMoveRequest
 
     return CheckOpeningMoveRequest(ply=ply, san=san)
+
+
+def _sq_req(ply: int, frm: str, to: str):
+    from app.schemas.openings import CheckOpeningMoveBySquaresRequest
+
+    return CheckOpeningMoveBySquaresRequest(ply=ply, from_square=frm, to_square=to)
 
 
 def _save_req(completed_plies: int):
@@ -162,6 +185,42 @@ class TestOpeningsApi:
                 "/api/v1/openings/italian/check", json={"ply": 99, "san": "e4"}
             )
             assert resp.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_check_square_endpoint(self, tmp_path: Path) -> None:
+        cfg = AppSettings(data_dir=tmp_path)
+        app = create_app(cfg)
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8000"
+            ) as client,
+        ):
+            # Правильный ход по клеткам: e2–e4 (Итальянская, полуход 1).
+            resp = await client.post(
+                "/api/v1/openings/italian/check-square",
+                json={"ply": 1, "from_square": "e2", "to_square": "e4"},
+            )
+            assert resp.status_code == 200
+            result = resp.json()
+            assert result["correct"] is True
+            assert result["completed_plies"] == 1
+
+            # Нелегальный ход по клеткам -> correct=false с подсказкой.
+            resp = await client.post(
+                "/api/v1/openings/italian/check-square",
+                json={"ply": 1, "from_square": "e1", "to_square": "e3"},
+            )
+            assert resp.status_code == 200
+            assert resp.json()["correct"] is False
+            assert resp.json()["hint_ru"]
+
+            # Несуществующий дебют -> 404.
+            resp = await client.post(
+                "/api/v1/openings/nope/check-square",
+                json={"ply": 1, "from_square": "e2", "to_square": "e4"},
+            )
+            assert resp.status_code == 404
 
     @pytest.mark.asyncio
     async def test_legal_moves_endpoint(self, tmp_path: Path) -> None:
