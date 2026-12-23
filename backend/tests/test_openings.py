@@ -162,3 +162,25 @@ class TestOpeningsApi:
                 "/api/v1/openings/italian/check", json={"ply": 99, "san": "e4"}
             )
             assert resp.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_legal_moves_endpoint(self, tmp_path: Path) -> None:
+        cfg = AppSettings(data_dir=tmp_path)
+        app = create_app(cfg)
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8000"
+            ) as client,
+        ):
+            resp = await client.post("/api/v1/chess/legal-moves", json={"fen": chess.STARTING_FEN})
+            assert resp.status_code == 200
+            data = resp.json()
+            assert data["valid"] is True
+            assert data["turn"] == "white"
+            assert "e2" in data["legal_dests"]
+            assert set(data["legal_dests"]["e2"]) == {"e3", "e4"}
+
+            resp = await client.post("/api/v1/chess/legal-moves", json={"fen": "bad fen"})
+            assert resp.status_code == 200
+            assert resp.json()["valid"] is False

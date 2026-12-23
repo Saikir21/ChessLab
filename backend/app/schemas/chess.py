@@ -185,6 +185,18 @@ class ValidateFenResponse(BaseModel):
     error_ru: str | None = None
 
 
+class LegalMovesRequest(BaseModel):
+    fen: str
+
+
+class LegalMovesResponse(BaseModel):
+    valid: bool
+    turn: PieceColor | None = None
+    legal_dests: dict[str, list[str]] = Field(default_factory=dict)
+    is_check: bool = False
+    error_ru: str | None = None
+
+
 class EngineStatusSchema(BaseModel):
     available: bool
     engine_name: str | None = None
