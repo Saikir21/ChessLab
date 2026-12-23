@@ -16,6 +16,7 @@ from app.domains.bots.profiles import BOT_PROFILES
 from app.domains.chess_rules.service import validate_fen_string
 from app.domains.engine.manager import EngineUnavailableError, StockfishManager
 from app.domains.game.manager import GameSessionManager
+from app.domains.openings.service import OpeningNotFoundError, OpeningsService
 from app.domains.profile_stats.service import ProfileStatsService
 from app.schemas.chess import (
     BotProfileSchema,
@@ -32,6 +33,14 @@ from app.schemas.chess import (
     UpdateEngineConfigRequest,
     ValidateFenRequest,
     ValidateFenResponse,
+)
+from app.schemas.openings import (
+    CheckOpeningMoveRequest,
+    CheckOpeningMoveResponse,
+    OpeningDetailSchema,
+    OpeningListItemSchema,
+    OpeningProgressSchema,
+    SaveOpeningProgressRequest,
 )
 from app.schemas.stage4 import (
     ArchiveGameDetailSchema,
@@ -73,6 +82,10 @@ def _stats_svc(request: Request) -> ProfileStatsService:
 
 def _backup_svc(request: Request) -> BackupService:
     return request.app.state.backup_service
+
+
+def _openings_svc(request: Request) -> OpeningsService:
+    return request.app.state.openings_service
 
 
 # ---------------------------------------------------------------------------
@@ -400,6 +413,50 @@ async def get_player_profile(request: Request) -> PlayerProfileSchema:
 @api_router.get("/stats/overview", response_model=StatsOverviewResponse)
 async def get_stats_overview(request: Request) -> StatsOverviewResponse:
     return _stats_svc(request).get_stats_overview()
+
+
+# ---------------------------------------------------------------------------
+# Тренажёр дебютов (Этап 6)
+# ---------------------------------------------------------------------------
+@api_router.get("/openings", response_model=list[OpeningListItemSchema])
+async def list_openings(request: Request) -> list[OpeningListItemSchema]:
+    return _openings_svc(request).list_openings()
+
+
+@api_router.get("/openings/{opening_id}", response_model=OpeningDetailSchema)
+async def get_opening_detail(opening_id: str, request: Request) -> OpeningDetailSchema:
+    try:
+        return _openings_svc(request).get_opening_detail(opening_id)
+    except OpeningNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@api_router.post("/openings/{opening_id}/check", response_model=CheckOpeningMoveResponse)
+async def check_opening_move(
+    opening_id: str,
+    payload: CheckOpeningMoveRequest,
+    request: Request,
+) -> CheckOpeningMoveResponse:
+    try:
+        return _openings_svc(request).check_move(opening_id, payload)
+    except OpeningNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@api_router.post("/openings/{opening_id}/progress", response_model=OpeningProgressSchema)
+async def save_opening_progress(
+    opening_id: str,
+    payload: SaveOpeningProgressRequest,
+    request: Request,
+) -> OpeningProgressSchema:
+    try:
+        return _openings_svc(request).save_progress(opening_id, payload)
+    except OpeningNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 # ---------------------------------------------------------------------------

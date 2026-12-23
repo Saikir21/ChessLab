@@ -1,0 +1,164 @@
+"""Тесты тренажёра дебютов (Этап 6): валидность данных, API и сохранение прогресса."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import chess
+import httpx
+import pytest
+
+from app.config import AppSettings
+from app.db.session import DatabaseManager
+from app.domains.openings.data import list_openings
+from app.domains.openings.service import OpeningNotFoundError, OpeningsService
+from app.main import create_app
+
+
+class TestOpeningData:
+    """Юнит-проверки целостности данных дебютов через python-chess."""
+
+    def test_six_openings_with_expected_ids(self) -> None:
+        openings = list_openings()
+        assert len(openings) == 6
+        ids = [o.id for o in openings]
+        assert ids == [
+            "italian",
+            "spanish",
+            "london",
+            "sicilian",
+            "french",
+            "caro_kann",
+        ]
+
+    def test_every_line_is_legal_and_has_explanations(self) -> None:
+        for opening in list_openings():
+            board = chess.Board()
+            assert len(opening.moves) >= 4, opening.id
+            for mv in opening.moves:
+                board.push_san(mv.san)  # бросает ValueError при некорректном SAN
+                assert mv.explanation_ru.strip(), f"{opening.id}: пустое объяснение"
+                assert mv.hint_ru.strip(), f"{opening.id}: пустая подсказка"
+
+
+class TestOpeningsService:
+    """Юнит-тесты доменного сервиса без HTTP."""
+
+    def test_check_move_correct_and_wrong(self, tmp_path: Path) -> None:
+        db = DatabaseManager(tmp_path)
+        db.initialize()
+        svc = OpeningsService(db)
+        try:
+            first = list_openings()[0]
+            ok = svc.check_move(first.id, _req(ply=1, san=first.moves[0].san))
+            assert ok.correct and ok.is_finished is False
+            assert ok.completed_plies == 1
+
+            bad = svc.check_move(first.id, _req(ply=2, san="a4"))
+            assert bad.correct is False
+            assert bad.expected_san is not None
+        finally:
+            db.close()
+
+    def test_unknown_opening_raises(self, tmp_path: Path) -> None:
+        db = DatabaseManager(tmp_path)
+        db.initialize()
+        svc = OpeningsService(db)
+        try:
+            with pytest.raises(OpeningNotFoundError):
+                svc.get_opening_detail("no-such-opening")
+        finally:
+            db.close()
+
+    def test_progress_saved_and_never_regresses(self, tmp_path: Path) -> None:
+        db = DatabaseManager(tmp_path)
+        db.initialize()
+        svc = OpeningsService(db)
+        try:
+            opening = list_openings()[0]
+            svc.save_progress(opening.id, _save_req(4))
+            svc.save_progress(opening.id, _save_req(2))
+            detail = svc.get_opening_detail(opening.id)
+            assert detail.completed_plies == 4
+        finally:
+            db.close()
+
+
+def _req(ply: int, san: str):
+    from app.schemas.openings import CheckOpeningMoveRequest
+
+    return CheckOpeningMoveRequest(ply=ply, san=san)
+
+
+def _save_req(completed_plies: int):
+    from app.schemas.openings import SaveOpeningProgressRequest
+
+    return SaveOpeningProgressRequest(completed_plies=completed_plies)
+
+
+class TestOpeningsApi:
+    """Интеграционные тесты HTTP-эндпоинтов /api/v1/openings."""
+
+    @pytest.mark.asyncio
+    async def test_openings_api_end_to_end(self, tmp_path: Path) -> None:
+        cfg = AppSettings(data_dir=tmp_path)
+        app = create_app(cfg)
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8000"
+            ) as client,
+        ):
+            # Список дебютов
+            resp = await client.get("/api/v1/openings")
+            assert resp.status_code == 200
+            items = resp.json()
+            assert len(items) == 6
+            assert all(item["completed_plies"] == 0 for item in items)
+
+            # Детали дебюта
+            resp = await client.get("/api/v1/openings/italian")
+            assert resp.status_code == 200
+            detail = resp.json()
+            assert detail["name_ru"]
+            assert len(detail["moves"]) >= 4
+
+            # Несуществующий дебют -> 404
+            resp = await client.get("/api/v1/openings/nope")
+            assert resp.status_code == 404
+
+            # Проверка правильного хода
+            first_san = detail["moves"][0]["san"]
+            resp = await client.post(
+                "/api/v1/openings/italian/check", json={"ply": 1, "san": first_san}
+            )
+            assert resp.status_code == 200
+            result = resp.json()
+            assert result["correct"] is True
+            assert result["completed_plies"] == 1
+
+            # Прогресс отразился в списке
+            resp = await client.get("/api/v1/openings")
+            italian = next(i for i in resp.json() if i["id"] == "italian")
+            assert italian["completed_plies"] == 1
+
+            # Ручное сохранение прогресса и повторный запрос после «перезапуска»
+            resp = await client.post(
+                "/api/v1/openings/italian/progress", json={"completed_plies": 3}
+            )
+            assert resp.status_code == 200
+            assert resp.json()["completed_plies"] == 3
+
+            # Некорректный SAN -> correct=false с подсказкой
+            resp = await client.post(
+                "/api/v1/openings/italian/check", json={"ply": 1, "san": "Zz9"}
+            )
+            assert resp.status_code == 200
+            assert resp.json()["correct"] is False
+            assert resp.json()["hint_ru"]
+
+            # Выход за границы линии -> 400
+            resp = await client.post(
+                "/api/v1/openings/italian/check", json={"ply": 99, "san": "e4"}
+            )
+            assert resp.status_code == 400

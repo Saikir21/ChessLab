@@ -19,6 +19,7 @@ from app.domains.archive.service import ArchiveService
 from app.domains.backup.service import BackupService
 from app.domains.engine.manager import StockfishManager
 from app.domains.game.manager import GameSessionManager
+from app.domains.openings.service import OpeningsService
 from app.domains.profile_stats.service import ProfileStatsService
 
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -35,6 +36,7 @@ def create_app(custom_settings: AppSettings | None = None) -> FastAPI:
 
         stats_svc = ProfileStatsService(db_mgr)
         archive_svc = ArchiveService(db_mgr)
+        openings_svc = OpeningsService(db_mgr)
 
         engine_mgr = StockfishManager(cfg)
         await engine_mgr.initialize()
@@ -56,6 +58,7 @@ def create_app(custom_settings: AppSettings | None = None) -> FastAPI:
         app.state.db_manager = db_mgr
         app.state.stats_service = stats_svc
         app.state.archive_service = archive_svc
+        app.state.openings_service = openings_svc
         app.state.backup_service = backup_svc
         app.state.engine_manager = engine_mgr
         app.state.game_manager = game_mgr
